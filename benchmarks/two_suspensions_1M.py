@@ -205,17 +205,23 @@ def main(theta, benchmark_mode=True, t_final=0.5, *, mac=None,
     # "moments" is the dataset-v2 stack (moments pair model kinf_rc8_pc8 + learned
     # diagonal, both locked to switch_dist = pair_cutoff = 8, so the near/far
     # switch -- and with it the treecode's nearCutoff -- moves to 8 as well).
-    # "moments-v3" is the adopted v3 pair model (split TR/RT corners, chain-fixed
-    # pc8c training) with the matching pc8c diagonal, under the same constraints.
+    # "moments-v3" is the current NeMO (2026-11-15): the exact-label two-body MLP
+    # (two_body_mlp32_exact, 4-32-32-10, evaluated inside the warp pair kernel) + the
+    # v3 pair model (split TR/RT corners, chain-fixed pc8c training) and diagonal,
+    # retrained on residuals relative to it (the _t32 models); same constraints.
+    # "moments" keeps the published 2b net.
     # "moments-v3-pc6" (timing variant): v3, but only pairs with d <= 6 get the
     # moments correction; the 2b NN and the diagonal still run out to 8.
     if near_op in ("moments", "moments-v3", "moments-v3-pc6"):
-        pair_name, diag_name = {
-            "moments": ("nbody_moments_v2_kinf_rc8_pc8", "nbody_diag_v2_pc8"),
-            "moments-v3": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c", "nbody_diag_v2_pc8c"),
-            "moments-v3-pc6": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c", "nbody_diag_v2_pc8c"),
+        pair_name, diag_name, two_name = {
+            "moments": ("nbody_moments_v2_kinf_rc8_pc8", "nbody_diag_v2_pc8", "combined_2body"),
+            "moments-v3": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32", "nbody_diag_v2_pc8c_t32",
+                           "two_body_mlp32_exact"),
+            "moments-v3-pc6": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32", "nbody_diag_v2_pc8c_t32",
+                               "two_body_mlp32_exact"),
         }[near_op]
-        print(f"Initializing Mob_Nbody_Moments_Torch ({pair_name} + {diag_name})...")
+        two_body_model = os.path.join(project_root, f"data/models/{two_name}.wt")
+        print(f"Initializing Mob_Nbody_Moments_Torch ({two_name} + {pair_name} + {diag_name})...")
         near_cutoff = 8.0
         mob_fmm = Mob_Nbody_Moments_Torch(
             shape=shape,

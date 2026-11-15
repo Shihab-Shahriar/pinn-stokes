@@ -269,6 +269,56 @@ class TwoBodyCombined(nn.Module):
         v =  v_t + v_s
         return v
 
+    def coefficients(self, X4: torch.Tensor) -> torch.Tensor:
+        """The ten distance coefficients (P, 10) from the four distance features: cross c0..c4 (FtModel), then
+        self c5..c9 (FsModel). The GPU operator tabulates or evaluates exactly this map."""
+        return torch.cat([self.FtModel(X4), self.FsModel(X4)], -1)
+
+
+class TwoBodyMLP(TwoBodyCombined):
+    """The two-body net of the current NeMO stack: one tanh trunk 4 -> H -> H -> 10, fitted to the exact
+    two-sphere mobility functions (Jeffrey-Onishi twin-multipole series, K = 300, with the near-contact singular
+    parts summed in closed form, plus bispherical sums for X^A / X^C) instead of MFS labels.
+
+    A drop-in for TwoBodyCombined: the same four distance features [d, (d-5.01)^2, (d-5.01)^4, d-2], the same ten
+    coefficients (cross c0..c4 = FtModel's, self c5..c9 = FsModel's) and the same make_mobility / predict_mobility /
+    predict_velocity, so the CPU operators and build_nbody_v2_cache.py use it unchanged. The GPU operator
+    evaluates the trunk inside its two-body pair kernel (NNMobTorch, two_body_backend "mlp")."""
+
+    def __init__(self, hidden: int = 32):
+        nn.Module.__init__(self)      # not TwoBodyCombined.__init__: no FtModel / FsModel heads
+        self.hidden = hidden
+        self.trunk = nn.Sequential(
+            nn.Linear(4, hidden),
+            nn.Tanh(),
+            nn.Linear(hidden, hidden),
+            nn.Tanh(),
+            nn.Linear(hidden, 10),
+        )
+
+    @torch.jit.export
+    def coefficients(self, X4: torch.Tensor) -> torch.Tensor:
+        return self.trunk(X4)
+
+    @torch.jit.export
+    def predict_mobility(self, X):
+        d_vec, r = X[:, :3], X[:, 3]
+        c = self.trunk(X[:, 3:])  # exclude d_vec
+        d_vec = -d_vec / r.unsqueeze(-1)  # negative, cz dvec=target-src
+        K_t = self.make_mobility(c[:, :5], d_vec, False)
+        K_s = self.make_mobility(c[:, 5:], d_vec, True)
+        return K_s, K_t
+
+
+def load_two_body_state(state_dict: dict) -> nn.Module:
+    """A two-body model for a sphere .wt state dict: TwoBodyMLP (keys "trunk.*") or TwoBodyCombined (FtModel/FsModel)."""
+    if any(k.startswith("trunk.") for k in state_dict):
+        model = TwoBodyMLP(hidden=int(state_dict["trunk.0.weight"].shape[0]))
+    else:
+        model = TwoBodyCombined(input_dim=4)
+    model.load_state_dict(state_dict)
+    return model
+
 
 class SelfAndTwoBody(nn.Module):
     def __init__(self, input_dim):

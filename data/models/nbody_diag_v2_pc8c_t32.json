@@ -1,0 +1,18 @@
+{
+ "name": "nbody_diag_v2_pc8c_t32",
+ "model": "diag_moments",
+ "features": "diag_moments",
+ "pair_cutoff": 8.0,
+ "diag_cutoff": 8.0,
+ "nb": 8,
+ "band_lo": 2.0,
+ "band_hi": 8.0,
+ "cache": "data/multibody_v2_cache_pc8c_t32",
+ "run": "experiments/runs_v2/diag_pc8c_t32",
+ "capture": 54.95962708926657,
+ "vel_capture_lin": 54.082306331112086,
+ "vel_capture_ang": 56.23690243415699,
+ "inv_norm": false,
+ "two_body": "data/models/two_body_mlp32_exact.pt",
+ "created": "2026-11-15 00:29:48"
+}

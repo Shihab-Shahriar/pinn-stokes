@@ -19,6 +19,7 @@ from src.model_archs import (
     TwoBodyCombined,
     TwoBodyProlate,
     TwoBodySphere,
+    load_two_body_state,
 )
 from src.mfs_utils import min_distance_two_ellipsoids
 
@@ -142,6 +143,8 @@ class NNMob:
 
         if model_path.endswith(".wt"):
             state_dict = torch.load(model_path, map_location=self.device, weights_only=True)
+            if any(key.startswith("trunk.") for key in state_dict):
+                return load_two_body_state(state_dict).to(self.device).eval()   # TwoBodyMLP
             if any(key.startswith("FtModel.") or key.startswith("FsModel.") for key in state_dict):
                 model = TwoBodyCombined(input_dim=4).to(self.device)
             elif self.shape == "sphere":

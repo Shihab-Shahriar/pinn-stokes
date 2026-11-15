@@ -281,13 +281,18 @@ def build_operators(shape: str) -> List[tuple[str, object]]:
 SELF_MODEL = MODELS_DIR / "self_interaction_model.pt"
 TWO_BODY_MODEL = MODELS_DIR / "combined_2body.wt"
 NBODY_MODEL = MODELS_DIR / "nbody_cross_tmp.wt"
-# Moments n-body stack (kind="moments", Mob_Nbody_Moments_Torch): the adopted v3
-# pair model + the pc8c learned diagonal. Both are locked to switch_dist =
-# pair_cutoff = 8, so the far field's near cutoff must be 8 too. The .wt files
-# need their layout sidecars (data/models/<name>.json), found automatically.
+# Moments n-body stack (kind="moments", Mob_Nbody_Moments_Torch), the current NeMO
+# (2026-11-15): the exact-label two-body MLP (two_body_mlp32_exact, evaluated inside
+# the warp pair kernel: NNMobTorch's "mlp" backend) + the v3 pair model and learned
+# diagonal retrained on residuals relative to it (the _t32 models; their labels
+# depend on the 2b net, so the three always go together). Both n-body models are
+# locked to switch_dist = pair_cutoff = 8, so the far field's near cutoff must be 8
+# too. The .wt files need their layout sidecars (data/models/<name>.json), found
+# automatically.
 EXPERIMENTS_DIR = ROOT / "experiments"
-MOMENTS_PAIR_MODEL = EXPERIMENTS_DIR / "nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.wt"
-MOMENTS_DIAG_MODEL = EXPERIMENTS_DIR / "nbody_diag_v2_pc8c.wt"
+MOMENTS_TWO_BODY_MODEL = MODELS_DIR / "two_body_mlp32_exact.wt"
+MOMENTS_PAIR_MODEL = EXPERIMENTS_DIR / "nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt"
+MOMENTS_DIAG_MODEL = EXPERIMENTS_DIR / "nbody_diag_v2_pc8c_t32.wt"
 MOMENTS_SWITCH = 8.0
 
 # Near-field operator families selectable by the perf scripts' --near-op:
@@ -382,11 +387,11 @@ def build_near_field(kind: str, shape: str, near_field_cutoff: float = 6.0):
         from src.gpu_nbody_moments import Mob_Nbody_Moments_Torch
         assert near_field_cutoff == MOMENTS_SWITCH, \
             f"moments models are locked to switch {MOMENTS_SWITCH}, got {near_field_cutoff}"
-        assert MOMENTS_PAIR_MODEL.exists() and MOMENTS_DIAG_MODEL.exists()
+        assert MOMENTS_PAIR_MODEL.exists() and MOMENTS_DIAG_MODEL.exists() and MOMENTS_TWO_BODY_MODEL.exists()
         return Mob_Nbody_Moments_Torch(
             shape=shape,
             self_nn_path=str(SELF_MODEL),
-            two_nn_path=str(TWO_BODY_MODEL),
+            two_nn_path=str(MOMENTS_TWO_BODY_MODEL),
             moments_nn_path=str(MOMENTS_PAIR_MODEL),
             diag_nn_path=str(MOMENTS_DIAG_MODEL),
             near_field_2b="nn",

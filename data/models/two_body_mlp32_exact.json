@@ -1,0 +1,41 @@
+{
+ "name": "two_body_mlp32_exact",
+ "model": "TwoBodyMLP",
+ "hidden": 32,
+ "parameters": 1546,
+ "features": "[d, (d-5.01)^2, (d-5.01)^4, d-2] (TwoBodyCombined's)",
+ "median_2b": 5.01,
+ "outputs": "cross c0..c4 (FtModel convention), self c5..c9 (FsModel convention)",
+ "labels": "exact two-sphere mobility functions: Jeffrey-Onishi twin-multipole series K=300 with the near-contact singular parts summed in closed form, + bispherical sums for X^A/X^C (checked against Wilson's table to 1.6e-7)",
+ "training": "6000 distances drawn as create_dataset_2b_matrix.sample_pairs (d in [2.02, 8.5], 50/50 uniform / log-uniform gap); fp64; inputs/outputs standardised (folded into the first/last layer); Adam 1e-2 cosine 30k steps then L-BFGS 20k iterations; loss = cross-block relative error^2 + self-block error^2/|M0|^2 + relative error^2 of the relative-motion modes f11 - f12",
+ "max_error_vs_exact_pct": {
+  "note": "cross block rel. Frobenius / self block over |M0| / squeeze mode G = xa11 - xa12",
+  "gap 0.01-0.02 (below training)": [
+   0.65,
+   1.0,
+   6.6
+  ],
+  "gap 0.02-0.1": [
+   0.077,
+   0.18,
+   0.32
+  ],
+  "gap 0.1-0.5": [
+   0.034,
+   0.03,
+   0.086
+  ],
+  "gap 0.5-6": [
+   0.088,
+   0.02,
+   0.046
+  ]
+ },
+ "gpu": "NNMobTorch two_body_backend 'mlp' (default for this model): trunk evaluated in the warp pair kernel",
+ "nbody_models": [
+  "nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32",
+  "nbody_diag_v2_pc8c_t32"
+ ],
+ "source": "paper checkout tmps/two_body_series/train_tiny_nets.py 32 (tiny_32.npz), exact functions exact_two_sphere.py",
+ "created": "2026-11-15 00:29:48"
+}

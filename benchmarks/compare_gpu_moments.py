@@ -5,7 +5,8 @@ Runs inside the docker image (needs warp + CUDA):
 
     bash docker/run_local.sh python benchmarks/compare_gpu_moments.py            # compiled
     TORCH_COMPILE_DISABLE=1 bash docker/run_local.sh python benchmarks/compare_gpu_moments.py
-    ... compare_gpu_moments.py --model v3     # adopted v3 pair model (split TR/RT) + pc8c diag
+    ... compare_gpu_moments.py --model v3     # v3 pair model (split TR/RT) + pc8c diag, published 2b net
+    ... compare_gpu_moments.py --model v3_t32 # the current stack: exact-label 2b MLP (in-kernel) + v3 pair/diag on it
 
 Checks, per random RSA configuration:
   0. the .wt weights the GPU loads == the published TorchScript .pt (pair + diag);
@@ -30,14 +31,16 @@ from src.gpu_nbody_moments import Mob_Nbody_Moments_Torch
 from src.mob_op_nbody_moments import Mob_Op_Nbody_Moments
 
 SELF_PT = "data/models/self_interaction_model.pt"
-TWO_PT = "data/models/two_body_combined_model.pt"
-TWO_WT = "data/models/combined_2body.wt"
-# (pair, diag) model names per --model; weights in experiments/*.wt, published in data/models/*.pt
+# two-body net: (TorchScript for the CPU op, state dict for the GPU op)
+TWO_BODY = {"published": ("data/models/two_body_combined_model.pt", "data/models/combined_2body.wt"),
+            "t32": ("data/models/two_body_mlp32_exact.pt", "data/models/two_body_mlp32_exact.wt")}
+# (pair, diag, two-body) per --model; n-body weights in experiments/*.wt, published in data/models/*.pt
 MODELS = {
-    "v2": ("nbody_moments_v2_kinf_rc8_pc8", "nbody_diag_v2_pc8"),
-    "v3": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c", "nbody_diag_v2_pc8c"),
+    "v2": ("nbody_moments_v2_kinf_rc8_pc8", "nbody_diag_v2_pc8", "published"),
+    "v3": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c", "nbody_diag_v2_pc8c", "published"),
+    "v3_t32": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32", "nbody_diag_v2_pc8c_t32", "t32"),
 }
-PAIR_PT = PAIR_WT = DIAG_PT = DIAG_WT = None   # set in main()
+PAIR_PT = PAIR_WT = DIAG_PT = DIAG_WT = TWO_PT = TWO_WT = None   # set in main()
 
 
 def rsa_box(n: int, phi: float, seed: int) -> np.ndarray:
@@ -99,14 +102,15 @@ def check_wt_vs_pt(mob_gpu):
 
 
 def main():
-    global PAIR_PT, PAIR_WT, DIAG_PT, DIAG_WT
+    global PAIR_PT, PAIR_WT, DIAG_PT, DIAG_WT, TWO_PT, TWO_WT
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=sorted(MODELS), default="v2")
     args = ap.parse_args()
-    pair, diag = MODELS[args.model]
+    pair, diag, two = MODELS[args.model]
+    TWO_PT, TWO_WT = TWO_BODY[two]
     PAIR_PT, PAIR_WT = f"data/models/{pair}.pt", f"experiments/{pair}.wt"
     DIAG_PT, DIAG_WT = f"data/models/{diag}.pt", f"experiments/{diag}.wt"
-    print(f"pair model {pair}, diag model {diag}")
+    print(f"pair model {pair}, diag model {diag}, two-body {TWO_WT}")
     torch.manual_seed(0)
     dev = torch.device("cuda")
 

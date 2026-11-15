@@ -47,6 +47,7 @@ SHAPE = "sphere"
 SELF_PATH = "data/models/self_interaction_model.pt"
 TWO_BODY_PATH = "data/models/two_body_combined_model.pt"
 TWO_BODY_WT = "data/models/combined_2body.wt"
+TWO_BODY_T32_WT = "data/models/two_body_mlp32_exact.wt"   # the "2b_t32" net's state dict, for the GPU ops
 HIGNN_ROOT = Path(os.environ.get("HIGNN_ROOT", "/home/shihab/throwaway/hignn"))  # Pan-group checkout (AGPL-3): referenced, never copied
 MODELS = {
     "3b": "data/models/3body_cross.pt",
@@ -63,6 +64,13 @@ MODELS = {
     # v3 layout (nbody_moments.py: linear bases + class-2 TR bases), same selection as the pc8c pair model; the
     # sidecar carries bases/invariants (_assert_layout)
     "mom_v3_nb8lin_tr2_pc8c": "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt",   # v3: v2 bands, linear bases, split TR/RT (report §8)
+    # THE CURRENT NeMO STACK (2026-11-15): the exact-label two-body MLP (TwoBodyMLP 4-32-32-10, fitted to the exact
+    # two-sphere functions; the GPU evaluates it inside the pair kernel) + the same v3 pair (seed 412) / diag (seed 411)
+    # recipes retrained on residuals relative to it (data/multibody_v2_cache_pc8c_t32). Run only on top of "2b_t32"
+    # (TWO_BODY_FOR); GPU weights TWO_BODY_T32_WT + experiments/<name>.wt.
+    "mom_v3_t32": "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt",
+    "diag_t32": "data/models/nbody_diag_v2_pc8c_t32.pt",
+    "2b_t32": "data/models/two_body_mlp32_exact.pt",
     "gpu_wt": "data/models/nbody_cross_tmp.wt",                # paper Fig 4 (GPU operator)
     # HIGNN baseline (src/hignn_ops.py): their shipped nn.Sequential pickles; 2b == nn/two_body_unbounded.pkl (the C++ engine's kernel)
     "hignn_2b": str(HIGNN_ROOT / "python/Saved_Model/Unbounded_try1/HIGNN_nn_2body.pkl"),
@@ -99,12 +107,17 @@ VEL_COLS = ["v_x", "v_y", "v_z", "w_x", "w_y", "w_z"]
 # The operator gets switch_dist=max(6, pair_cutoff): the 2b NN (trained to d=8) is the base wherever pairs are corrected.
 SELECTION = {"mom_old": (10, 6.0, 6.0), "mom_v2_k10_rc6": (10, 6.0, 6.0), "mom_v2_kinf_rc6": (None, 6.0, 6.0),
              "mom_v2_kinf_rc8": (None, 8.0, 6.0), "mom_v2_kinf_rc8_pc8": (None, 8.0, 8.0),
-             "mom_v2_kinf_rc8_pc8c": (None, 8.0, 8.0), "mom_v3_nb8lin_tr2_pc8c": (None, 8.0, 8.0)}
+             "mom_v2_kinf_rc8_pc8c": (None, 8.0, 8.0), "mom_v3_nb8lin_tr2_pc8c": (None, 8.0, 8.0),
+             "mom_v3_t32": (None, 8.0, 8.0)}
 # ops that stack a per-particle diagonal model on a pair moments model: op -> (pair model key, diag model key).
 # The diag model's labels subtract K_s over d <= its sidecar pair_cutoff, so it may only run at that pair_cutoff.
 DIAG_OPS = {"M_mom_v2_kinf_rc8_pc8_diag": ("mom_v2_kinf_rc8_pc8", "diag_v2_pc8"),
             "M_mom_v2_kinf_rc8_pc8c_diag": ("mom_v2_kinf_rc8_pc8c", "diag_v2_pc8c"),
-            "M_mom_v3_nb8lin_tr2_pc8c_diag": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c")}
+            "M_mom_v3_nb8lin_tr2_pc8c_diag": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c"),
+            "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32")}
+# ops whose two-body base is not the published net: op -> MODELS key of the 2b net (the n-body labels of the
+# _t32 models are residuals relative to it, so pair and base must match)
+TWO_BODY_FOR = {"M_2b_sw8_t32": "2b_t32", "M_mom_v3_t32_diag": "2b_t32"}
 PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summations",
                 "M_2b_sw8": "NeMO 2-body (2b NN to d=8)", "M_3b_sw8": "NeMO 3-body summations (2b NN to d=8, triplets <= 6)", "M_nbody_b1": "NeMO n-body (b1)",
                 "M_nbody_gpu": "NeMO n-body (GPU, Fig 4)", "mfs_coarse": "MFS coarse",
@@ -119,6 +132,9 @@ PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summ
                 "M_mom_v3_nb5lin_tr2_pc8c_diag": "moments v3 candidate (5 bands) + learned diagonal (superseded)",
                 "M_mom_v3_nb8lin_tr2_pc8c": "moments v3 (8 unit bands, linear bases, split TR/RT; no diag)",
                 "M_mom_v3_nb8lin_tr2_pc8c_diag": "NeMO v3 (moments v3 pair + learned diagonal)",
+                "M_2b_sw8_t32": "NeMO 2-body, exact-label 2b MLP (4-32-32-10)",
+                "M_mom_v3_t32_diag": "NeMO v3 on the exact-label 2b MLP (pair + diag retrained) = current NeMO",
+                "M_mom_gpu_v3_t32_diag": "current NeMO (GPU, fp32 MLP)",
                 "M_mom_gpu_pc8c_diag": "NeMO (moments pc8c + diag, GPU)",
                 "M_mom_gpu_v3_diag": "NeMO v3 (GPU, fp32 MLP)",
                 "M_mom_gpu_v3_diag_fp16": "NeMO v3 (GPU, fp16 MLP = production)",
@@ -132,7 +148,8 @@ OP_ORDER = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nb
             "M_mom_v2_kinf_rc8_pc8_diag", "M_mom_v2_kinf_rc8_pc8c", "M_mom_v2_kinf_rc8_pc8c_diag",
             "M_mom_v3_nb5lin_tr2_pc8c", "M_mom_v3_nb5lin_tr2_pc8c_diag",
             "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag",
-            "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_rpy_gpu",
+            "M_2b_sw8_t32", "M_mom_v3_t32_diag",
+            "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
             "HIGNN_2b", "HIGNN_full", "SD", "SD_Minf", "mfs_coarse"]
 
 
@@ -248,10 +265,11 @@ def _assert_layout(op, pair_key: str):
 
 
 def build_op(name: str):
-    if name in ("M_rpy", "M_2b", "M_2b_sw8"):
+    two_body = MODELS[TWO_BODY_FOR[name]] if name in TWO_BODY_FOR else TWO_BODY_PATH
+    if name in ("M_rpy", "M_2b", "M_2b_sw8", "M_2b_sw8_t32"):
         from src.mob_op_2b_combined import NNMob
-        return NNMob(SHAPE, SELF_PATH, TWO_BODY_PATH, nn_only=False, rpy_only=(name == "M_rpy"),
-                     switch_dist=8.0 if name == "M_2b_sw8" else 6.0)
+        return NNMob(SHAPE, SELF_PATH, two_body, nn_only=False, rpy_only=(name == "M_rpy"),
+                     switch_dist=8.0 if name.startswith("M_2b_sw8") else 6.0)
     if name in ("M_3b", "M_3b_sw8"):  # _sw8: the moments stack's 2b base (NN to d=8); triplets stay within 6
         from src.mob_op_3body import NNMob3B
         return NNMob3B(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_PATH, three_nn_path=MODELS["3b"],
@@ -266,7 +284,7 @@ def build_op(name: str):
         from src.mob_op_nbody_moments import Mob_Op_Nbody_Moments
         pair_key, diag_key = DIAG_OPS[name]
         max_neighbors, cutoff, pc = _selection_for(pair_key)
-        op = Mob_Op_Nbody_Moments(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_PATH,
+        op = Mob_Op_Nbody_Moments(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=two_body,
                                   nbody_nn_path=MODELS[pair_key], nn_only=False, rpy_only=False,
                                   switch_dist=max(6.0, pc), pair_cutoff=pc, neighbor_cutoff=cutoff,
                                   max_neighbors=max_neighbors, diag_nn_path=MODELS[diag_key],
@@ -278,6 +296,9 @@ def build_op(name: str):
     if name in ("M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16"):  # fp16 = the production MLP precision
         return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.wt",
                                   fp16=name.endswith("_fp16"))
+    if name == "M_mom_gpu_v3_t32_diag":  # GPU twin of M_mom_v3_t32_diag (the current stack; 2b MLP in the pair kernel)
+        return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt",
+                                  diag_wt="experiments/nbody_diag_v2_pc8c_t32.wt", two_body_wt=TWO_BODY_T32_WT)
     if name == "M_rpy_gpu":
         return _GpuRpyAdapter()
     if name.startswith("M_mom_"):
@@ -316,12 +337,13 @@ class _GpuMomentsAdapter:
     Full-apply parity vs the CPU op is ~5e-7 (benchmarks/compare_gpu_moments.py); needs warp+CUDA."""
     FAR_CHUNK = 1_000_000
 
-    def __init__(self, pair_wt: str = "experiments/nbody_moments_v2_kinf_rc8_pc8c.wt", fp16: bool = False):
+    def __init__(self, pair_wt: str = "experiments/nbody_moments_v2_kinf_rc8_pc8c.wt", fp16: bool = False,
+                 diag_wt: str = "experiments/nbody_diag_v2_pc8c.wt", two_body_wt: str = TWO_BODY_WT):
         from src.gpu_nbody_moments import Mob_Nbody_Moments_Torch
         self.op = Mob_Nbody_Moments_Torch(
-            shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_WT,
+            shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=two_body_wt,
             moments_nn_path=pair_wt,
-            diag_nn_path="experiments/nbody_diag_v2_pc8c.wt",
+            diag_nn_path=diag_wt,
             near_field_2b="nn", far_field_2b=None, switch_dist=8.0, neighbor_cutoff=8.0,
             moments_backend="warp", moments_mlp_fp16=fp16)
 
@@ -374,8 +396,10 @@ class _GpuRpyAdapter(_GpuMomentsAdapter):
 CPU_OPS = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nbody_b1_v2", "M_mom_old", "M_mom_v2_k10_rc6",
            "M_mom_v2_kinf_rc6", "M_mom_v2_kinf_rc8", "M_mom_v2_kinf_rc8_pc8", "M_mom_v2_kinf_rc8_pc8_diag",
            "M_mom_v2_kinf_rc8_pc8c", "M_mom_v2_kinf_rc8_pc8c_diag",
-           "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag"]
-GPU_OPS = ["mfs_coarse", "M_nbody_gpu", "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_rpy_gpu",
+           "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag",
+           "M_2b_sw8_t32", "M_mom_v3_t32_diag"]
+GPU_OPS = ["mfs_coarse", "M_nbody_gpu", "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16",
+           "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
            "HIGNN_2b", "HIGNN_full"]
 OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_nbody_b1": "b1", "M_nbody_b1_v2": "b1_v2", "M_mom_old": "mom_old",
             "M_mom_v2_k10_rc6": "mom_v2_k10_rc6", "M_mom_v2_kinf_rc6": "mom_v2_kinf_rc6",
@@ -385,6 +409,7 @@ OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_nbody_b1": "b1", "M_nbody_b1_v2":
             "M_mom_v2_kinf_rc8_pc8c_diag": ("mom_v2_kinf_rc8_pc8c", "diag_v2_pc8c"),
             "M_mom_v3_nb8lin_tr2_pc8c": "mom_v3_nb8lin_tr2_pc8c",
             "M_mom_v3_nb8lin_tr2_pc8c_diag": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c"),
+            "M_2b_sw8_t32": "2b_t32", "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32", "2b_t32"),
             "M_nbody_gpu": "gpu_wt",
             "HIGNN_2b": "hignn_2b", "HIGNN_full": ("hignn_2b", "hignn_3b", "hignn_self")}
 
