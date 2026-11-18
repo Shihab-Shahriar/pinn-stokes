@@ -110,6 +110,40 @@ def two_body_pair_kernel(
 DEFAULT_TWO_BODY_CHUNK = 4_000_000
 
 
+@wp.kernel
+def rpy_pair_kernel(
+    positions: wp.array(dtype=wp.vec3),
+    t_idx: wp.array(dtype=wp.int32),
+    s_idx: wp.array(dtype=wp.int32),
+    force: wp.array2d(dtype=wp.float32),
+    inv_mu: float,
+    vel: wp.array2d(dtype=wp.float32),
+):
+    """Analytic RPY pair pass in registers (unit spheres, d >= 2): the same launch shape as the learned pair
+    kernels (gather two positions and the source wrench, six atomic adds per ordered pair), so RPY and the
+    learned two-body operator are compared as equally fused kernels. Matches two_body_rpy_batch (pinned at init)."""
+    tid = wp.tid()
+    t = t_idx[tid]
+    s = s_idx[tid]
+    rel = positions[t] - positions[s]
+    r = wp.max(wp.length(rel), 1.0e-8)
+    ir = 1.0 / r
+    ir2 = ir * ir
+    rh = rel * ir
+    F = wp.vec3(force[s, 0], force[s, 1], force[s, 2])
+    T = wp.vec3(force[s, 3], force[s, 4], force[s, 5])
+    aa = 0.03978873577297384 * ir                 # 1 / (8 pi r)
+    tt_i = aa * (1.0 + 0.6666666666666666 * ir2)
+    tt_r = aa * (1.0 - 2.0 * ir2)
+    rr = 0.019894367886486918 * ir * ir2          # 1 / (16 pi r^3)
+    rt = 0.03978873577297384 * ir2                # 1 / (8 pi r^2)
+    u = tt_i * F + tt_r * wp.dot(rh, F) * rh + rt * wp.cross(T, rh)
+    w = rt * wp.cross(F, rh) + rr * (3.0 * wp.dot(rh, T) * rh - T)
+    for j in range(3):
+        wp.atomic_add(vel, t, j, u[j] * inv_mu)
+        wp.atomic_add(vel, t, 3 + j, w[j] * inv_mu)
+
+
 def _ensure_device(device: Union[str, torch.device, None]) -> torch.device:
     return torch.device("cuda:0")
 
@@ -362,6 +396,7 @@ class NNMobTorch:
         device: Union[str, torch.device, None] = None,
         two_body_chunk_size: int = DEFAULT_TWO_BODY_CHUNK,
         two_body_backend: Optional[str] = None,
+        rpy_backend: Optional[str] = None,
     ) -> None:
         if near_field not in ["nn", "rpy"]:
             raise ValueError(f"Invalid near_field: {near_field}")
@@ -438,6 +473,16 @@ class NNMobTorch:
 
         self._rpy_kernel = _RPYKernelModule(self).to(self.device)
         self._rpy_velocity_compiled = torch.compile(self._rpy_kernel, mode="max-autotune", backend="inductor", dynamic=True)
+        # Near-field RPY pass: "warp" (default) = rpy_pair_kernel, one fused launch like the learned pair
+        # kernels; "torch" = the batched 12x12-matrix path above (through 2026-11-18: 55.7 ms and 39 GB at 1M
+        # on the H200, against 8.3 ms for the learned kernel -- an unfused baseline). The dense far_field="rpy"
+        # mode keeps the torch path.
+        if rpy_backend is None:
+            rpy_backend = os.environ.get("NEMO_RPY_BACKEND", "warp")
+        assert rpy_backend in ("warp", "torch"), rpy_backend
+        self.rpy_backend = rpy_backend
+        if near_field == "rpy" and rpy_backend == "warp":
+            self._check_rpy_kernel()
 
 
     @torch.no_grad()
@@ -667,6 +712,56 @@ class NNMobTorch:
         print(f"[NNMobTorch] 2b LUT self-check: max rel deviation {err:.3e} "
               f"({n} intervals over [0, {dmax}])")
         assert err < 1e-4, f"2b coefficient table too coarse: {err:.3e}"
+
+    @torch.no_grad()
+    def _rpy_velocity_warp(self, positions, t_idx, s_idx, force, viscosity) -> torch.Tensor:
+        """Near-field RPY pair pass as one warp launch per MAX_EDGES_PER_LAUNCH segment (rpy_pair_kernel)."""
+        velocities = torch.zeros_like(force)
+        num_pairs = int(t_idx.shape[0])
+        if num_pairs == 0:
+            return velocities
+        mu = torch.as_tensor(viscosity, dtype=torch.float32, device=self.device)
+        if mu.ndim >= 1 and mu.numel() > 1:
+            mu = mu[0]
+        inv_mu = float(1.0 / mu)
+        t_idx, s_idx = t_idx.contiguous(), s_idx.contiguous()
+        stream = wp.stream_from_torch(torch.cuda.current_stream(self.device))
+        with wp.ScopedStream(stream):
+            for p0 in range(0, num_pairs, MAX_EDGES_PER_LAUNCH):
+                p1 = min(p0 + MAX_EDGES_PER_LAUNCH, num_pairs)
+                wp.launch(
+                    rpy_pair_kernel, dim=p1 - p0,
+                    inputs=(wp.from_torch(positions.contiguous(), dtype=wp.vec3),
+                            wp.from_torch(t_idx[p0:p1], dtype=wp.int32),
+                            wp.from_torch(s_idx[p0:p1], dtype=wp.int32),
+                            wp.from_torch(force.contiguous()), inv_mu,
+                            wp.from_torch(velocities)),
+                    stream=stream)
+        return velocities
+
+    @torch.no_grad()
+    def _check_rpy_kernel(self) -> None:
+        """Pin rpy_pair_kernel against two_body_rpy_batch (the torch path): pairs at d = 2..8 in random
+        directions, random wrenches."""
+        P = 256
+        g = torch.Generator().manual_seed(0)
+        dist = torch.linspace(2.0, 8.0, P)
+        u = torch.randn(P, 3, generator=g)
+        u = u / u.norm(dim=1, keepdim=True)
+        pos = torch.zeros(2 * P, 3)
+        pos[1::2] = dist[:, None] * u
+        force = torch.randn(2 * P, 6, generator=g)
+        dev = self.device
+        t_idx = torch.arange(0, 2 * P, 2, dtype=torch.int32, device=dev)
+        s_idx = t_idx + 1
+        pos, force = pos.to(dev), force.to(dev)
+        vel = self._rpy_velocity_warp(pos, t_idx, s_idx, force, 1.0)[0::2]
+        ref = self._rpy_velocity(pos[0::2] - pos[1::2], force[1::2], 1.0)
+        err = ((vel - ref).norm() / ref.norm()).item()
+        err_w = ((vel[:, 3:] - ref[:, 3:]).norm() / ref[:, 3:].norm()).item()
+        print(f"[NNMobTorch] RPY pair kernel (fused warp launch) self-check: rel deviation {err:.3e} "
+              f"(angular {err_w:.3e}) vs the torch path")
+        assert err < 1e-5 and err_w < 1e-5, f"RPY pair kernel disagrees with two_body_rpy_batch: {err:.3e}"
 
     @torch.no_grad()
     def _build_two_body_mlp_kernel(self) -> None:
@@ -909,10 +1004,13 @@ class NNMobTorch:
             print("no of RPY interactions:", t_idx_rpy.numel())
             torch.cuda.synchronize()
             start = time.perf_counter()
-            rel_rpy = positions[t_idx_rpy] - positions[s_idx_rpy]
-            src_wrench = force_t[s_idx_rpy]
-            vel_rpy = self._rpy_velocity_compiled(rel_rpy, src_wrench, viscosity)
-            velocities.index_add_(0, t_idx_rpy, vel_rpy)
+            if self.rpy_backend == "warp" and self.far_field is None:
+                velocities += self._rpy_velocity_warp(positions, t_idx_rpy, s_idx_rpy, force_t, viscosity)
+            else:
+                rel_rpy = positions[t_idx_rpy] - positions[s_idx_rpy]
+                src_wrench = force_t[s_idx_rpy]
+                vel_rpy = self._rpy_velocity_compiled(rel_rpy, src_wrench, viscosity)
+                velocities.index_add_(0, t_idx_rpy, vel_rpy)
             torch.cuda.synchronize()
             end = time.perf_counter()
             #print(f"RPY kernel execution time: {(end - start)*1000:.6f} ms")

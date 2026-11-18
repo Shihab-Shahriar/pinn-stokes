@@ -20,7 +20,10 @@ trap 'cp -f "slurm/logs/${SLURM_JOB_NAME}_${SLURM_JOB_ID}.out" "$RUN_DIR/" 2>/de
 write_manifest
 test -f "$WIDEBVH_BUILD_DIR/libwidebvh_nemo_f32l${NEMO_FAR_FP32_LEVEL}.so"
 echo "host $(hostname) job ${SLURM_JOB_ID} sha $(git rev-parse --short HEAD) raw data -> $RUN_DIR"
+# FIG11_CSV overrides the output (sbatch --export=ALL,FIG11_CSV=...); NEMO_RPY_BACKEND=torch re-measures the
+# unfused RPY near field of the runs through 2026-11-18 (default since: the fused warp launch, rpy_pair_kernel).
+CSV=${FIG11_CSV:-data/fig11_breakdown_h200_v3_${F32}.csv}
 python benchmarks/figure11_breakdown.py --backend widebvh --near-op moments-v3 \
-    --csv data/fig11_breakdown_h200_v3_${F32}.csv 2>&1 | tee "$RUN_DIR/fig11.log"
-cp data/fig11_breakdown_h200_v3_${F32}.csv "$RUN_DIR/"
+    --csv "$CSV" 2>&1 | tee "$RUN_DIR/fig11.log"
+cp "$CSV" "$RUN_DIR/"
 echo "finished $(date)"

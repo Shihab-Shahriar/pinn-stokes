@@ -175,6 +175,7 @@ PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summ
                 "M_mom_v3_t32_diag": "NeMO v3 on the exact-label 2b MLP (pair + diag retrained) = current NeMO",
                 "M_mom_v3_t32_diag_pc6": "current NeMO, pair correction gated at d <= 6 (pc6 timing variant)",
                 "M_mom_gpu_v3_t32_diag": "current NeMO (GPU, fp32 MLP)",
+                "M_mom_gpu_v3_t32_diag_fp16": "current NeMO (GPU, fp16 many-body MLPs = the timed configuration)",
                 "M_mom_gpu_pc8c_diag": "NeMO (moments pc8c + diag, GPU)",
                 "M_mom_gpu_v3_diag": "NeMO v3 (GPU, fp32 MLP)",
                 "M_mom_gpu_v3_diag_fp16": "NeMO v3 (GPU, fp16 MLP = production)",
@@ -192,7 +193,7 @@ OP_ORDER = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nb
             "M_mom_v3_2bx", "M_mom_v3_2bx_diag", "M_mom_v3_2bx_diag_pc6",
             "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6",
             "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_mom_gpu_v3_2bx_diag",
-            "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
+            "M_mom_gpu_v3_t32_diag", "M_mom_gpu_v3_t32_diag_fp16", "M_rpy_gpu",
             "HIGNN_2b", "HIGNN_full", "SD", "SD_Minf", "mfs_coarse"]
 
 
@@ -354,9 +355,11 @@ def build_op(name: str):
     if name == "M_mom_gpu_v3_2bx_diag":  # GPU twin of M_mom_v3_2bx_diag (the current stack)
         return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_2bx.wt",
                                   diag_wt="experiments/nbody_diag_v2_pc8c_2bx.wt", two_body_wt=TWO_BODY_2BX_WT)
-    if name == "M_mom_gpu_v3_t32_diag":  # GPU twin of M_mom_v3_t32_diag (the current stack; 2b MLP in the pair kernel)
+    if name in ("M_mom_gpu_v3_t32_diag", "M_mom_gpu_v3_t32_diag_fp16"):  # GPU twin of M_mom_v3_t32_diag (the current
+        # stack; 2b MLP in the pair kernel); _fp16 = the many-body MLPs in half precision, as every timing run has them
         return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt",
-                                  diag_wt="experiments/nbody_diag_v2_pc8c_t32.wt", two_body_wt=TWO_BODY_T32_WT)
+                                  diag_wt="experiments/nbody_diag_v2_pc8c_t32.wt", two_body_wt=TWO_BODY_T32_WT,
+                                  fp16=name.endswith("_fp16"))
     if name == "M_rpy_gpu":
         return _GpuRpyAdapter()
     if name.startswith("M_mom_"):
@@ -458,7 +461,7 @@ CPU_OPS = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nbo
            "M_2b_sw8_2bx", "M_3b_sw8_2bx", "M_mom_v3_2bx", "M_mom_v3_2bx_diag", "M_mom_v3_2bx_diag_pc6",
            "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6"]
 GPU_OPS = ["mfs_coarse", "M_nbody_gpu", "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16",
-           "M_mom_gpu_v3_2bx_diag", "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
+           "M_mom_gpu_v3_2bx_diag", "M_mom_gpu_v3_t32_diag", "M_mom_gpu_v3_t32_diag_fp16", "M_rpy_gpu",
            "HIGNN_2b", "HIGNN_full"]
 OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_3b_sw8_2bx": ("3b_2bx", "2bx"), "M_3b_sw8_2bx_tc6": ("3b_2bx", "2bx"),
             "M_3b_sw8_2bx_full": ("3b_2bx", "2bx"), "M_nbody_b1": "b1", "M_nbody_b1_v2": "b1_v2", "M_mom_old": "mom_old",

@@ -36,6 +36,10 @@ write_manifest() {
     echo "fp32 level  $NEMO_FAR_FP32_LEVEL"
     echo "python      $(which python)"
     python -c "import torch, warp; print('torch', torch.__version__, 'cuda', torch.version.cuda, 'warp', warp.__version__)" 2>/dev/null
+    echo "---- model weights and operator sources (md5)"
+    md5sum data/models/two_body_mlp32_exact.wt data/models/two_body_mlp32_exact.json \
+        experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt experiments/nbody_diag_v2_pc8c_t32.wt \
+        data/models/self_interaction_model.pt benchmarks/performance_grand_M.py src/gpu_mob_2b.py 2>&1
     echo "---- nvidia-smi"; nvidia-smi
     echo "---- env"; env | grep -E '^(NEMO|WIDEBVH|TC_|TORCH|PYTORCH|CUDA|SLURM_JOB|PYTHONPATH)' | sort
     echo "---- conda list"; conda list 2>/dev/null
