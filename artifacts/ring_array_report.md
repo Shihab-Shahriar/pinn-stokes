@@ -79,9 +79,24 @@ mass versus truth at the RPY run's last common frame:
 | 6 | 24.9 | 21.6 | 16.7 | 12.5 | 0.013 / 0.083 / 0.154 (t = 95) |
 
 RPY pinches the ring in half the fall distance of the truth (P = 4, 5); NeMO tracks the truth to within 4–13 %.
+
+Bulk motion versus shape (2026-10-15, from the same frames, compared at common times): the centre of mass has no
+x/z drift (1e-6 R, symmetry), so the bulk error is the vertical lag alone. RPY and the 2-body operator fall *too
+fast* (RPY's M_∥ is 3.5 % high at S = 0.5); NeMO's sign varies with P. At the last frame of each run, P = 5: NeMO 0.015 R after 17 R of fall
+(0.1 % of the distance fallen), 2-body 0.11 R (1.3 %), RPY 0.40 R after 9.5 R (4.3 %). The shape error (mean
+per-sphere displacement with the centre of mass removed) is 0.054 / 0.127 / 0.125 R, so for RPY the bulk error is
+three quarters of its per-sphere position error while for NeMO both are small. P = 4 / 6 give the same picture
+(centre-of-mass error 0.14 / 0.27 % for NeMO, 4.33 / 4.15 % for RPY, 1.25 / 1.31 % for 2-body; shape error
+0.046 / 0.035 R for NeMO vs 0.126 / 0.138 R for RPY).
 The 2-body NN alone is no better than RPY here: pairwise additivity, not the pair kernel, is the limitation, and the
 many-body correction is what removes it. Accumulated rotation (sphere 2) runs ~10 % fast for NeMO and ~20 % fast
 for RPY. Storyboards: `figures/fig_ring_sed_P{4,5,6}_S0.5.{png,pdf}`; frames in `figures/fig_ring_sed_P*_S0.5_*.npz`.
+**Paper figure** (`fig_ring_sedimentation.py --P 5 --S 0.5 --paper` → `figures/fig_ring_sed_P5_S0.5_paper.pdf`, copied to
+the paper as `figs/ring_sedimentation.pdf`, replacing the 3-sphere falling test): (a) the ring at t = 0 and every operator
+at t = 70, the last frame all three reach, with the MFS ring at that time dotted (NeMO gap 0.28 R vs MFS 0.27, RPY 0.12,
+2-body 0.09); (b) smallest gap, (c) centre-of-mass error, (d) shape error vs t. The errors are 0.11–0.13 R for RPY /
+2-body and 0.016 R for NeMO, a tenth of a radius on a 9 R panel; an exaggerated-displacement variant (`plot_paper(magnify=)`,
+MFS discs + per-sphere arrows ×10 or ×2) was tried and not adopted — at ×2 the arrows are shorter than their heads.
 
 ## 4. Verdict
 
@@ -90,3 +105,20 @@ settling) to 30–250 % (deformation, in-plane rotation) at S ≤ 0.5 R, and NeM
 5–8× on the deformation coefficient at P ≤ 6, 2× on in-plane rotation — with the deformation visible as a 2× later
 pinch in the dynamic run. Two honest limits: NeMO's perpendicular rotation is slightly worse than RPY's for
 S ≥ 0.5 R, and its deformation coefficient is under-predicted at S = 1–2 R for P ≥ 7 (wrong zero crossing).
+
+## 5. Rerun with the current stack (2026-11-12)
+
+The paper figure (§3) was rerun with the stack used in the paper's accuracy figures: `nemo_cur` = `M_mom_v3_2bx_diag`
+(2bx pair net, moments v3, diag 2bx), `2b_cur` = `M_2b_sw8_2bx` (`fig_ring_array.build_op`; `fig_ring_sedimentation.BUILD`
+maps the run names `nemo`/`2b` to them). P = 5 npz files and the paper PDF are overwritten (September versions in git and
+`tmp/ring_sept_runs/`); P = 4 / 6 still hold the September runs. MFS truth reused.
+
+P = 5, S = 0.5 dynamics (gap = 0.1 R crossing interpolated between 5-unit frames): fall distance MFS 17.66, NeMO 17.41,
+RPY 9.54, 2-body 8.53 R; NeMO gap within 0.015 R of truth throughout. Centre-of-mass error: NeMO ≤ 0.0025 R (0.01 %),
+2-body 1.26 %, RPY 4.26 %. Shape error at t = 70: NeMO 0.018, RPY 0.113, 2-body 0.126 R (0.061 R for NeMO at t = 145).
+Accumulated rotation at t = 70: NeMO +0.9 %, RPY +29.9 %, 2-body +24.2 % (old NeMO +14.5 %). t = 0: M_par error
+NeMO 0.03 %, 2-body 0.95 %, RPY 3.85 %; M_o error 2.4 / 64 / 54 %.
+
+Static B.10 table, S ≤ 2 (40 cells), mean %: nemo_cur M_par 0.32, M_perp 0.19, M_o 18.6 (scaled), N_tz 1.35, N_zt 2.50;
+2b_cur 0.85 / 0.13 / 54.3 / 2.35 / 30.9; RPY 3.36 / 0.62 / 56.7 / 5.50 / 38.9. The current stack removes both rotation
+limits noted in §4 (N_tz now 4x better than RPY, N_zt 15x); M_o unchanged (3x better than RPY).

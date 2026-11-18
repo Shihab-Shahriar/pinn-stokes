@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Figure 4 candidate: grand mobility accuracy vs N under gravity forcing, NeMO n-body (v3 + diag) against RPY,
+"""Figure 4 candidate: grand mobility accuracy vs N under gravity forcing, NeMO (v3 + diag) against RPY,
 one panel per volume fraction. N = 20 .. 10^4 (phi = 0.1 to 3 x 10^4), truths = widebvh Broms MFS beyond N = 200
 (`benchmarks/broms_truth.py --forcing gravity`, `artifacts/fig4_large_n_report.md` §4b).
 
@@ -7,7 +7,7 @@ Render-only: the rows come from the paper-accuracy harness (GPU ops, docker for 
 
     RUN_LOCAL_DOCKER_ARGS="-e TORCH_COMPILE_DISABLE=1" bash docker/run_local.sh \
         python benchmarks/paper_accuracy_v2.py --exp fig4g --phis 0.025 0.05 0.1 0.15 \
-        --gpu-ops --ops M_rpy_gpu M_mom_gpu_v3_diag --skip-done
+        --gpu-ops --ops M_rpy_gpu M_mom_gpu_v3_t32_diag --skip-done
 
     python figures/fig4_n_acc.py
     python figures/fig4_n_acc.py --max-n 1000 --out figures/fig4_n_acc_n1000   # small-N zoom (10 seeds per cell, 5 at N = 1000)
@@ -28,11 +28,15 @@ rows from the same harness command with `--exp fig4` (truths exist to N = 10^4 a
         --out figures/fig4_n_acc_random_n1000_nemo_linx
 
 Series (harness op -> label):
-  M_rpy_gpu          RPY          analytic self + RPY over all pairs (== M_rpy to 1e-5 pts; GPU for large N)
-  M_mom_gpu_v3_diag  NeMO n-body  self + 2-body NN within 8 + moments v3 pair correction + learned diagonal, RPY beyond
+  M_rpy_gpu              RPY   analytic self + RPY over all pairs (== M_rpy to 1e-5 pts; GPU for large N)
+  M_mom_gpu_v3_t32_diag  NeMO  the current stack (since 2026-11-15): self + exact-label 2-body MLP within 8 (in the
+                               pair kernel) + moments v3 pair correction + learned diagonal retrained on it, RPY beyond
+--nemo-op M_mom_gpu_v3_2bx_diag draws the stack of 2026-11-07..15 (Xfine matrix-trained 2b net), M_mom_gpu_v3_diag the
+one before (published 2b net); the latter's rows cover every variant above, the 2bx stack's only the paper's (random
+forcing, N <= 1000, the four phi).
 Plotted value: rel_rmse (%) averaged over the seeds of each (N, phi) cell (10 up to N = 500, tapering to 2 at N = 3e4),
 band = +-1 std across seeds. `--metric max_rel_rmse` plots the worst particle instead: max_i |v_i - v_i^ref| / |v_i^ref|
-(6-vectors), per configuration, then averaged over seeds. Outputs: figures/fig4_n_acc.{pdf,png}.
+(6-vectors), per configuration, then averaged over seeds. Outputs: figures/fig4_n_acc.pdf.
 """
 from __future__ import annotations
 
@@ -48,7 +52,7 @@ os.chdir(ROOT)
 
 MAIN_CSV = Path("data/paper_accuracy_v2.csv")
 SERIES = [("M_rpy_gpu", "RPY", "#4C72B0"),  # Fig 3's operator colours
-          ("M_mom_gpu_v3_diag", "NeMO n-body", "#C44E52")]
+          ("M_mom_gpu_v3_t32_diag", "NeMO", "#C44E52")]
 PHIS = [0.025, 0.05, 0.1, 0.15]
 EXP = {"gravity": "fig4g", "random": "fig4"}
 PHI_COLORS = ["#eb6834", "#1baf7a", "#2a78d6", "#4a3aa7"]  # orange, aqua, blue, violet: CVD-safe on all pairs (curves cross)
@@ -111,7 +115,7 @@ def plot(a: pd.DataFrame, metric: str = "rel_rmse", linear_x: bool = False):
 
 
 def plot_nemo(a: pd.DataFrame, metric: str = "rel_rmse", linear_x: bool = False):
-    """NeMO n-body alone, one curve per volume fraction (the paper's original Fig 4 layout)."""
+    """NeMO alone, one curve per volume fraction (the paper's original Fig 4 layout)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -128,7 +132,7 @@ def plot_nemo(a: pd.DataFrame, metric: str = "rel_rmse", linear_x: bool = False)
     ax.tick_params(labelsize=10)
     from matplotlib.lines import Line2D
     handles = [Line2D([], [], color=c, lw=2, marker="o", ms=5) for c in PHI_COLORS]  # no white ring: reads as a gap
-    ax.legend(handles, [f"{100 * p:g}%" for p in PHIS], title="Volume fraction", loc="upper left", fontsize=10,
+    ax.legend(handles, [f"{100 * p:g}%" for p in PHIS], title=r"Volume fraction $\phi$", loc="upper left", fontsize=10,
               title_fontsize=10)
     fig.tight_layout()
     return fig
@@ -154,7 +158,7 @@ def plot_single(a: pd.DataFrame, metric: str = "rel_rmse", linear_x: bool = Fals
     # both legends outside the axes: the RPY curves at high phi fill the upper-left corner
     kw = dict(loc="upper left", fontsize=10, title_fontsize=10, frameon=False, handlelength=3.2, alignment="left")
     phi_handles = [Line2D([], [], color=c, lw=2.5) for c in PHI_COLORS]
-    leg = ax.legend(phi_handles, [f"{100 * p:g}%" for p in PHIS], title="Volume fraction",
+    leg = ax.legend(phi_handles, [f"{100 * p:g}%" for p in PHIS], title=r"Volume fraction $\phi$",
                     bbox_to_anchor=(1.02, 1.0), **kw)
     ax.add_artist(leg)
     op_style = {op: {**st, "mec": "#333333"} for op, st in style.items()}  # no white ring: it reads as a line break
@@ -174,21 +178,23 @@ def main():
     ap.add_argument("--single", action="store_true", help="all four volume fractions in one axes")
     ap.add_argument("--nemo-only", action="store_true", help="with --single: NeMO curves only (no RPY)")
     ap.add_argument("--linear-x", action="store_true", help="linear N axis (default log)")
+    ap.add_argument("--nemo-op", default="M_mom_gpu_v3_t32_diag",
+                    help="NeMO's harness op (M_mom_gpu_v3_2bx_diag = 2026-11-07..15, M_mom_gpu_v3_diag = before)")
     args = ap.parse_args()
+    SERIES[1] = (args.nemo_op, *SERIES[1][1:])
 
     a = load(args.max_n, args.metric, args.forcing)
     labels = {op: label for op, label, _ in SERIES}
     p = a.pivot_table(index=["phi", "N"], columns="op", values="mean")[[s[0] for s in SERIES]].rename(columns=labels)
-    p["RPY / NeMO"] = p["RPY"] / p["NeMO n-body"]
+    p["RPY / NeMO"] = p["RPY"] / p["NeMO"]
     p["seeds"] = a[a["op"] == SERIES[1][0]].set_index(["phi", "N"])["n"]
     print(f"{args.forcing} forcing, {args.metric} (%) seed mean:")
     print(p.round(2).to_string())
 
     assert args.single or not args.nemo_only, "--nemo-only needs --single"
     fig = (plot_nemo if args.nemo_only else plot_single if args.single else plot)(a, args.metric, args.linear_x)
-    for ext in ("pdf", "png"):
-        fig.savefig(args.out.with_suffix(f".{ext}"), dpi=600)
-    print(f"-> {args.out}.pdf, {args.out}.png")
+    fig.savefig(args.out.with_suffix(".pdf"), dpi=600)
+    print(f"-> {args.out}.pdf")
 
 
 if __name__ == "__main__":

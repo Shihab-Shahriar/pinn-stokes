@@ -15,6 +15,8 @@ MFS point clouds' resolution).  Each sphere's accumulated rotation about z is in
 
 Outputs: figures/fig_ring_sed_P{P}_S{S}_{op}.npz (frames: t, pos, vel, phi) and
 figures/fig_ring_sed_P{P}_S{S}.{png,pdf} (storyboard at equal fall distances + deformation metrics).
+--paper renders figures/fig_ring_sed_P{P}_S{S}_paper.pdf (the paper's dynamic-ring figure: every operator at the
+last common time vs the MFS ring, smallest gap / centre-of-mass error / shape error vs time).
 """
 from __future__ import annotations
 
@@ -39,6 +41,10 @@ _spec = importlib.util.spec_from_file_location("fig_ring_array", ROOT / "figures
 fra = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fra)
 
+# run name -> fig_ring_array.build_op name. Since 2026-11-12 "nemo"/"2b" are the paper's current stack (P = 5 rerun;
+# the 2bx stack until 2026-11-15, the exact-label 2b MLP stack since: the npz files predate the switch);
+# the September runs (moments v2 + the old pair net) are in git history, and the P = 4 / 6 npz files still hold them.
+BUILD = {"nemo": "nemo_cur", "rpy": "rpy", "2b": "2b_cur"}
 LABELS = {"truth": "MFS (truth)", "nemo": "NeMO", "rpy": "RPY", "2b": "2-body only"}
 COLORS = {"truth": "black", "nemo": "#D55E00", "rpy": "#0173B2", "2b": "#CC78BC"}
 
@@ -346,6 +352,161 @@ def plot_relative_storyboard(P, S, runs, falls=(4, 8, 12, 16), magnify=10.0):
     plt.close(fig)
 
 
+PAPER_COLORS = {"truth": "black", "nemo": "#C44E52", "rpy": "#4C72B0", "2b": "#DD8452"}  # the paper's palette (fig3_phi_acc.py)
+PAPER_FILL = {"truth": "#ececec", "nemo": "#f7e2e3", "rpy": "#e1e8f3", "2b": "#faeadf"}
+PAPER_LABELS = {"truth": "MFS", "nemo": "NeMO", "rpy": "RPY", "2b": "NeMO 2-body"}  # as in fig3_phi_acc.py
+
+
+def plot_paper(P, S, runs, magnify=None):
+    """The paper figure (replaces the 3-sphere Fig 10). (a) the ring at t = 0 and every operator at one common time,
+    the last frame all of them reach (each run ends when its smallest gap reaches the 0.1 R floor), with the MFS ring
+    at that time dotted. `magnify` (tried at x10 and x2, not adopted) draws the MFS discs instead, with an arrow per
+    sphere from the true centre to the operator's magnified that many times and stated in the panel. (b) smallest
+    surface gap, (c) centre-of-mass error, (d) shape error (centre of mass removed) versus time. PDF only, 6.5 in wide
+    (the paper's text width); figures/fig_ring_sed_P{P}_S{S}_paper.pdf."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle
+    from matplotlib.ticker import FormatStrFormatter, MultipleLocator
+
+    tr = runs["truth"]
+    names = [n for n in ("nemo", "rpy", "2b") if n in runs]
+    err = error_series(runs)
+    mets = {n: metrics(runs[n]) for n in ("truth", *names)}
+    C, L = PAPER_COLORS, PAPER_LABELS
+    lim = fra.ring(P, S)[2] + 2.3
+    dotted = (0, (1.2, 1.4))
+
+    def ring_axes(ax, title):
+        ax.set_aspect("equal"); ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
+        ax.set_xticks([]); ax.set_yticks([])
+        ax.set_title(title, pad=3)
+
+    def draw(ax, pos, phi, name, truth=None, phi_t=None):
+        """The ring as it is: discs at the centre-of-mass-relative positions, a black tick per sphere = its rotation;
+        with `truth`, the MFS ring at the same time dotted underneath (grey dotted tick = its rotation)."""
+        rel = pos - pos.mean(0)
+        if truth is not None:
+            relt = truth - truth.mean(0)
+            for p in range(P):
+                ax.add_patch(Circle(relt[p, :2], 1.0, fill=False, edgecolor="k", ls=dotted, lw=0.9, zorder=3))
+                ax.plot([relt[p, 0], relt[p, 0] + np.cos(phi_t[p])], [relt[p, 1], relt[p, 1] + np.sin(phi_t[p])],
+                        color="0.4", lw=0.9, ls=dotted, zorder=4)
+        for p in range(P):
+            ax.add_patch(Circle(rel[p, :2], 1.0, facecolor=PAPER_FILL[name], edgecolor=C[name], lw=1.2, zorder=2))
+            ax.plot([rel[p, 0], rel[p, 0] + np.cos(phi[p])], [rel[p, 1], rel[p, 1] + np.sin(phi[p])], color="k", lw=1.0, zorder=5)
+
+    def draw_error(ax, pos, phi, truth, phi_t, name):
+        """The MFS ring (grey discs, black rotation ticks) with the operator's deviation on top: an arrow from each true
+        centre to the operator's centre magnified `magnify` times, and the operator's rotation as a coloured tick."""
+        relt = truth - truth.mean(0)
+        d = (pos - pos.mean(0)) - relt
+        for p in range(P):
+            ax.add_patch(Circle(relt[p, :2], 1.0, facecolor=PAPER_FILL["truth"], edgecolor="k", lw=0.9, zorder=2))
+            ax.plot([relt[p, 0], relt[p, 0] + np.cos(phi_t[p])], [relt[p, 1], relt[p, 1] + np.sin(phi_t[p])], color="k", lw=1.0, zorder=4)
+            ax.plot([relt[p, 0], relt[p, 0] + np.cos(phi[p])], [relt[p, 1], relt[p, 1] + np.sin(phi[p])], color=C[name], lw=0.9,
+                    ls=(0, (1.0, 1.2)), zorder=5)
+            ax.annotate("", xy=relt[p, :2] + magnify * d[p, :2], xytext=relt[p, :2], zorder=6,
+                        arrowprops=dict(arrowstyle="-|>", color=C[name], lw=1.4, mutation_scale=5, shrinkA=0, shrinkB=0))
+
+    def end_labels(ax, items):
+        """Direct labels at the curve ends; items = [(x, y, text, color)]. Ends that sit close in y are stacked
+        above / below their curves instead of overlapping; an end in the right quarter is labelled above, to the left."""
+        x0, x1 = ax.get_xlim(); y0, y1 = ax.get_ylim()
+        items = sorted(items, key=lambda it: it[1])
+        for i, (x, y, text, color) in enumerate(items):
+            near = [it for j, it in enumerate(items) if j != i and abs(it[1] - y) < 0.08 * (y1 - y0) and abs(it[0] - x) < 0.25 * (x1 - x0)]
+            va = "center" if not near else ("bottom" if y >= max(it[1] for it in near) else "top")
+            if x > x0 + 0.72 * (x1 - x0):
+                ax.text(x, y + 0.03 * (y1 - y0), text, ha="right", va="bottom", fontsize=6.8, color=color)
+                continue
+            txt = ax.text(x + 0.015 * (x1 - x0), y, text, ha="left", va=va, fontsize=6.8, color=color)
+            fig = ax.figure
+            fig.canvas.draw()
+            if txt.get_window_extent().x1 > ax.get_window_extent().x1:  # would run past the panel: above the end instead
+                txt.set_position((x, y + 0.03 * (y1 - y0))); txt.set_ha("right"); txt.set_va("bottom")
+                fig.canvas.draw()
+                if txt.get_window_extent().x0 < ax.get_window_extent().x0:  # and past the left edge: start at it
+                    txt.set_position((x0 + 0.015 * (x1 - x0), y + 0.03 * (y1 - y0))); txt.set_ha("left")
+
+    W, H = 6.5, 4.05  # inches; the paper's text width is 468 pt
+    with plt.rc_context({"font.size": 7.5, "axes.titlesize": 8, "axes.labelsize": 7.5, "legend.fontsize": 6.8,
+                         "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.linewidth": 0.7, "xtick.major.width": 0.6,
+                         "ytick.major.width": 0.6, "pdf.fonttype": 42}):
+        fig = plt.figure(figsize=(W, H))
+        box = lambda x, y, w, h: fig.add_axes([x / W, y / H, w / W, h / H])
+        side, gap = 1.42, 0.14  # four equal square storyboard panels, centred
+        x_left = (W - (4 * side + 3 * gap)) / 2
+        y_top = 2.37
+
+        # (a) t = 0 and each operator's last frame vs the MFS ring at that time
+        ax0 = box(x_left, y_top, side, side)
+        draw(ax0, tr["pos"][0], tr["phi"][0], "truth")
+        ring_axes(ax0, "t = 0")
+        ax0.set_title("(a)", loc="left", fontweight="bold")
+        ax0.annotate("", xy=(0, -0.95), xytext=(0, 0.95), arrowprops=dict(arrowstyle="-|>", lw=1.0, color="k", mutation_scale=8))
+        ax0.text(0.22, 0.0, "$F$", fontsize=8, va="center")
+        ax0.text(0.04, 0.03, f"P = {P},  S = {S:g} R", transform=ax0.transAxes, fontsize=6.5, color="0.25")
+        t_show = min(float(runs[n]["t"][-1]) for n in names)  # the last frame every operator reaches
+        kt = int(np.argmin(np.abs(tr["t"] - t_show)))
+        assert abs(tr["t"][kt] - t_show) < 1e-9
+        for j, name in enumerate(names):
+            r = runs[name]
+            k = int(np.argmin(np.abs(r["t"] - t_show)))
+            assert abs(r["t"][k] - t_show) < 1e-9
+            ax = box(x_left + (j + 1) * (side + gap), y_top, side, side)
+            if magnify:
+                draw_error(ax, r["pos"][k], r["phi"][k], tr["pos"][kt], tr["phi"][kt], name)
+                ax.text(0.96, 0.95, f"position error ×{magnify:g}", transform=ax.transAxes, fontsize=6.5, color=C[name], ha="right", va="top")
+            else:
+                draw(ax, r["pos"][k], r["phi"][k], name, truth=tr["pos"][kt], phi_t=tr["phi"][kt])
+            ring_axes(ax, f"{L[name]},  t = {t_show:.0f}")
+
+        pw, ph, lab, sep = 1.52, 1.58, 0.5, 0.15  # bottom panels: width, height, room for the y label, gap after each
+        axb, axc, axd = (box(lab + c * (pw + lab + sep), 0.43, pw, ph) for c in range(3))
+        t_max = max(float(runs[n]["t"][-1]) for n in ("truth", *names))
+        for name in ("truth", *names):
+            kw = dict(color=C[name], lw=1.3 if name == "truth" else 1.6, ls="--" if name == "truth" else "-", label=L[name])
+            axb.plot(runs[name]["t"], mets[name]["min_gap"], **kw)
+        axb.axhline(0.1, color="0.6", lw=0.7, zorder=0)
+        axb.set_ylim(0.04, None)  # keep the 0.1 floor line clear of the axis edge (the caption points at it)
+        axb.set_ylabel("smallest surface gap", labelpad=2)
+        axb.legend(frameon=False, loc="upper right", handlelength=1.5, labelspacing=0.25, borderaxespad=0.2)
+        axb.set_title("(b)", loc="left", fontweight="bold")
+
+        short = {"nemo": "NeMO", "rpy": "RPY", "2b": "NeMO 2-body"}  # direct labels; the legend in (b) carries the full names
+        cm_items, sh_items = [], []
+        for name in names:
+            e = err[name]
+            T = len(e["t"])
+            cm = np.abs(runs[name]["pos"][:T, :, 1].mean(1) - tr["pos"][:T, :, 1].mean(1))
+            axc.plot(e["t"], cm, color=C[name], lw=1.6)
+            pct = 100 * cm[-1] / e["fallen"][-1]
+            cm_items.append((e["t"][-1], cm[-1], f"{short[name]}: {pct:.2f} %" if pct < 0.1 else f"{short[name]}: {pct:.1f} %", C[name]))
+            axd.plot(e["t"], e["shape"], color=C[name], lw=1.6)
+            sh_items.append((e["t"][-1], e["shape"][-1], short[name], C[name]))
+        axc.set_ylabel("center-of-mass error", labelpad=2)  # US spelling, as the paper
+        axc.set_title("(c)", loc="left", fontweight="bold")
+        axd.set_ylabel("shape error", labelpad=2)
+        axd.set_title("(d)", loc="left", fontweight="bold")
+        for ax in (axb, axc, axd):
+            ax.set_xlim(0, t_max * 1.12)
+            ax.yaxis.set_major_formatter(FormatStrFormatter("%g"))
+            ax.set_xlabel("t", labelpad=1)
+            ax.grid(True, color="#e3e3e3", lw=0.6, zorder=0)
+            ax.set_axisbelow(True)
+        axc.set_ylim(0, 1.18 * max(it[1] for it in cm_items))
+        axd.set_ylim(0, 1.18 * max(it[1] for it in sh_items))
+        axd.yaxis.set_major_locator(MultipleLocator(0.05))
+        end_labels(axc, cm_items)
+        end_labels(axd, sh_items)
+        out = ROOT / "figures" / f"fig_ring_sed_P{P}_S{S:g}_paper.pdf"
+        fig.savefig(out)
+        plt.close(fig)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--P", type=int, default=6)
@@ -360,11 +521,16 @@ def main():
     ap.add_argument("--frame-every", type=float, default=5.0)
     ap.add_argument("--plot-only", action="store_true")
     ap.add_argument("--errors", action="store_true", help="only write the error-vs-time figure/CSV (needs the truth run)")
+    ap.add_argument("--paper", action="store_true", help="only render the paper figure (figures/fig_ring_sed_P{P}_S{S}_paper.pdf; needs the truth run)")
     ap.add_argument("--threads", type=int, default=2)
     args = ap.parse_args()
     import torch
     torch.set_num_threads(args.threads)
     P, S = args.P, args.S
+    if args.paper:
+        runs = {n: dict(np.load(out_path(P, S, n))) for n in ("truth", "nemo", "rpy", "2b") if out_path(P, S, n).exists()}
+        print(plot_paper(P, S, runs))
+        return
     if args.errors:
         runs = {n: dict(np.load(out_path(P, S, n))) for n in ("truth", "nemo", "rpy", "2b") if out_path(P, S, n).exists()}
         err = plot_errors(P, S, runs)
@@ -377,7 +543,7 @@ def main():
                       f"  shape err {e['shape'][k]:.3f} R | rotation err {e['rot'][k]:5.2f} deg ({100 * e['rot_rel'][k]:.1f} %)")
         return
     if not args.plot_only:
-        todo = [(n, fra.build_op(n)) for n in args.ops]
+        todo = [(n, fra.build_op(BUILD[n])) for n in args.ops]
         if args.truth:
             todo.append(("truth", TruthOp(args.truth_acc, args.truth_backend)))
         for name, op in todo:

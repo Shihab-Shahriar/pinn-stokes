@@ -350,8 +350,12 @@ def test_operator_diag_guard(tmp_path):
                   nbody_nn_path=str(_random_pair_wt(tmp_path)))
     dwt = _diag_wt(tmp_path, zero_init=True)
     with pytest.raises(AssertionError):  # K_s range mismatch: labels subtract d<=8, operator adds d<=switch
-        Mob_Op_Nbody_Moments(switch_dist=8.0, pair_cutoff=6.0, neighbor_cutoff=8.0, max_neighbors=None,
+        Mob_Op_Nbody_Moments(switch_dist=6.0, pair_cutoff=6.0, neighbor_cutoff=8.0, max_neighbors=None,
                              diag_nn_path=str(dwt), **common)
+    # pair_cutoff only gates the off-diagonal correction: the pc6 variant keeps K_s to switch 8, so it is allowed
+    op = Mob_Op_Nbody_Moments(switch_dist=8.0, pair_cutoff=6.0, neighbor_cutoff=8.0, max_neighbors=None,
+                              diag_nn_path=str(dwt), **common)
+    assert op.pair_cutoff == 6.0 and op.switch_dist == 8.0
 
 
 @needs_models

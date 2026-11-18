@@ -241,7 +241,9 @@ def plot_storyboard(d: dict, out_stem: Path):
 
     times, all_pos, all_vel = d["times"], d["positions"], d["vel_mags"]
     idx = [int(np.argmin(np.abs(times - t))) for t in STORY_TIMES]
-    story_norm = Normalize(vmin=0.0, vmax=float(np.percentile(all_vel.ravel(), 99)))
+    # Colour span from the frames shown (99th percentile), not from the whole run: the early frames
+    # settle ~2x faster, and a span set by them left the storyboard in the bottom half of the bar.
+    story_norm = Normalize(vmin=0.0, vmax=float(np.percentile(np.concatenate([all_vel[i] for i in idx]), 99)))
 
     side_coords, top_coords = [], []
     for i in idx:
@@ -281,15 +283,16 @@ def plot_storyboard(d: dict, out_stem: Path):
             ax.set_xticks([]); ax.set_yticks([])
             for sp in ax.spines.values():
                 sp.set_visible(False)
-        axes[0, col].set_title(f"t={int(round(times[i]))}", fontsize=10, pad=6)
+        axes[0, col].set_title(f"t = {int(round(times[i]))}", fontsize=20, pad=6)
 
-    fig.text(0.028, 0.66, "side view, y-z", rotation=90, ha="center", va="center", fontsize=11)
-    fig.text(0.028, 0.28, "top view, x-y", rotation=90, ha="center", va="center", fontsize=11)
+    # The 14.2 in figure prints at the 6.5 in text width (x0.46), so 20 pt here is ~9 pt on the page.
+    fig.text(0.028, 0.66, "side view (y-z)", rotation=90, ha="center", va="center", fontsize=20)
+    fig.text(0.028, 0.28, "top view (x-y)", rotation=90, ha="center", va="center", fontsize=20)
     sm = cm.ScalarMappable(norm=story_norm, cmap=cm.viridis); sm.set_array([])
     cbar = fig.colorbar(sm, cax=cax)
-    cbar.set_label("|V|", rotation=90, labelpad=10)
+    cbar.set_label(r"$|\mathbf{V}|\,/\,U_{\mathrm{Stokes}}$", rotation=90, labelpad=12, fontsize=20)
     cbar.outline.set_visible(False)
-    cbar.ax.tick_params(length=0, labelsize=9)
+    cbar.ax.tick_params(length=0, labelsize=17)
 
     for ext in ("png", "pdf"):
         p = out_stem.parent / f"{out_stem.name}_storyboard.{ext}"

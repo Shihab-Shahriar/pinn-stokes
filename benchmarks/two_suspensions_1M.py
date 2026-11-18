@@ -29,7 +29,7 @@ from src.treecode import WarpFMM
 from src.treecode_widebvh import (
     WidebvhFMM, DEFAULT_MAC, DEFAULT_MAX_LEAF, DEFAULT_CART_MAC,
     DEFAULT_CART_ORDER)
-from src.gpu_mob_2b import DEFAULT_TWO_BODY_CHUNK
+from src.gpu_mob_2b import DEFAULT_TWO_BODY_CHUNK, NNMobTorch
 from src.gpu_nbody_mob import DEFAULT_PAIR_CHUNK
 from benchmarks.figure11_breakdown import parse_components
 
@@ -74,8 +74,9 @@ def generate_suspension_drop(center, drop_radius):
     
     return particles
 
-def save_vtk(particles, timestamp, output_dir="figures"):
-    """Save particle positions in VTK format for ParaView visualization."""
+def save_vtk(particles, timestamp, output_dir="figures", velocities=None):
+    """Save particle positions (and translational velocities, if given) in VTK
+    format for ParaView visualization."""
     os.makedirs(output_dir, exist_ok=True)
     filepath = os.path.join(output_dir, f"particles_{timestamp:.1f}.vtk")
     
@@ -104,17 +105,24 @@ def save_vtk(particles, timestamp, output_dir="figures"):
         f.write("LOOKUP_TABLE default\n")
         for i in range(n_particles):
             f.write(f"{i}\n")
+        if velocities is not None:
+            f.write("VECTORS velocity float\n")
+            for v in velocities:
+                f.write(f"{v[0]} {v[1]} {v[2]}\n")
     
     print(f"Saved VTK file: {filepath}")
 
 
-def save_plot(particles, timestamp, output_dir=r"figures/drop_1M/"):
+def save_plot(particles, timestamp, output_dir=r"figures/drop_1M/", velocities=None):
     # Save VTK file for ParaView
-    save_vtk(particles, timestamp, output_dir)
+    save_vtk(particles, timestamp, output_dir, velocities)
 
     # Binary dump alongside the VTK: same data, 12 MB vs 75 MB of ASCII, and it
     # is what an A/B comparison between two `mac` values reads back.
     np.save(os.path.join(output_dir, f"positions_{timestamp:.1f}.npy"), particles)
+    # Translational velocities at the same instant (what figures/drop_1m.py colours by).
+    if velocities is not None:
+        np.save(os.path.join(output_dir, f"velocities_{timestamp:.1f}.npy"), velocities)
     
     # plot a random 1% subsample
     subsample_ratio = 0.01
@@ -212,7 +220,21 @@ def main(theta, benchmark_mode=True, t_final=0.5, *, mac=None,
     # "moments" keeps the published 2b net.
     # "moments-v3-pc6" (timing variant): v3, but only pairs with d <= 6 get the
     # moments correction; the 2b NN and the diagonal still run out to 8.
-    if near_op in ("moments", "moments-v3", "moments-v3-pc6"):
+    # "rpy" is plain RPY throughout (analytic self term, RPY near pairs, widebvh RPY
+    # beyond 8): the control for the figure's dynamics. Its pair path is unchunked
+    # (dense 12x12 per pair, ~28 GB at N=1M), so it needs an H200-class card.
+    if near_op == "rpy":
+        print("Initializing NNMobTorch (near_field=rpy)...")
+        near_cutoff = 8.0
+        mob_fmm = NNMobTorch(
+            shape=shape,
+            self_nn_path=self_model,
+            two_nn_path=two_body_model,
+            near_field="rpy",
+            far_field=None,
+            switch_dist=near_cutoff,
+        )
+    elif near_op in ("moments", "moments-v3", "moments-v3-pc6"):
         pair_name, diag_name, two_name = {
             "moments": ("nbody_moments_v2_kinf_rc8_pc8", "nbody_diag_v2_pc8", "combined_2body"),
             "moments-v3": ("nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32", "nbody_diag_v2_pc8c_t32",
@@ -350,16 +372,17 @@ def main(theta, benchmark_mode=True, t_final=0.5, *, mac=None,
     # Perf note: tried sorting data every 10 timesteps. didn't help.
     with torch.no_grad():
         while current_time <= t_final + save_tol:
-            # Check if we need to save
-            if SAVE_STUFF:
-                for save_t in save_timestamps:
-                    if abs(current_time - save_t) < save_tol:
-                        print(f"Saving configuration at t={current_time:.2f}")
-                        save_plot(positions.detach().cpu().numpy(), current_time,
-                                  output_dir=out_dir)
-                        #np.save(os.path.join("figures", f"config_{current_time:.1f}.npy"), positions.detach().cpu().numpy())
-            
+            # Snapshots are written after this step's velocity is known, so each
+            # carries the positions and velocities of the same instant.
+            save_now = SAVE_STUFF and bool(
+                np.any(np.abs(save_timestamps - current_time) < save_tol))
+
             if current_time >= t_final - save_tol:
+                if save_now:      # the last snapshot still needs its velocity
+                    vel = warp_solver.apply(positions, orientations, forces, vis_arr)
+                    print(f"Saving configuration at t={current_time:.2f}")
+                    save_plot(positions.cpu().numpy(), current_time, output_dir=out_dir,
+                              velocities=vel[:, :3].cpu().numpy())
                 break
 
             # Compute velocity on GPU
@@ -385,6 +408,11 @@ def main(theta, benchmark_mode=True, t_final=0.5, *, mac=None,
             
             # Extract linear velocity (first 3 components)
             v_linear = vel[:, :3]
+
+            if save_now:
+                print(f"Saving configuration at t={current_time:.2f}")
+                save_plot(positions.cpu().numpy(), current_time, output_dir=out_dir,
+                          velocities=v_linear.cpu().numpy())
             
             # Explicit Euler update
             positions += v_linear * dt
@@ -500,14 +528,15 @@ if __name__ == "__main__":
                     help="pairs per two-body NN chunk (default %(default)s)")
     ap.add_argument("--pair-chunk", type=int, default=DEFAULT_PAIR_CHUNK,
                     help="pairs per n-body NN chunk (default %(default)s)")
-    ap.add_argument("--near-op", choices=("baseline", "moments", "moments-v3", "moments-v3-pc6"),
+    ap.add_argument("--near-op", choices=("baseline", "moments", "moments-v3", "moments-v3-pc6", "rpy"),
                     default="baseline",
                     help="near-field operator: 'baseline' = published stack "
                          "(old n-body, switch 6), 'moments' = pc8 moments pair "
                          "model + learned diagonal (switch 8, far field cutoff "
                          "8 to match), 'moments-v3' = adopted v3 pair model + "
                          "pc8c diagonal (same switch), 'moments-v3-pc6' = "
-                         "v3 with the moments correction only on pairs d <= 6")
+                         "v3 with the moments correction only on pairs d <= 6, "
+                         "'rpy' = plain RPY near and far (switch 8; needs ~30 GB)")
     ap.add_argument("--log-csv", default=None,
                     help="write a per-step breakdown CSV (far/near/nsearch/"
                          "self2b/nbody/total ms, wall s, peak memory) parsed "

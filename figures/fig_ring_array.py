@@ -25,6 +25,7 @@ error vs S/R).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import sys
 import time
@@ -49,7 +50,7 @@ DIAG_PATH = "data/models/nbody_diag_v2_pc8c.pt"
 COEFS = ["M_par", "M_perp", "M_o", "N_tz", "N_zt"]
 COEF_TEX = {"M_par": r"$M_\parallel$", "M_perp": r"$M_\perp$", "M_o": r"$M_\circ$",
             "N_tz": r"$N_{tz}$", "N_zt": r"$N_{zt}$"}
-OPS = ["rpy", "2b", "nemo", "b1_paper"]
+OPS = ["rpy", "2b", "nemo", "b1_paper", "nemo_cur", "2b_cur"]  # _cur: the paper's current stack (2026-11-15)
 OP_LABELS = {"rpy": "RPY", "2b": "2-body only", "nemo": "NeMO", "b1_paper": "NeMO b1 (published)"}
 OP_STYLE = {"rpy": dict(color="#0173B2", ls="--", lw=1.7), "2b": dict(color="#CC78BC", ls="-.", lw=1.2),
             "nemo": dict(color="#D55E00", ls="-", lw=1.9), "b1_paper": dict(color="#949494", ls=":", lw=1.4)}
@@ -145,6 +146,14 @@ def build_op(name: str):
         return Mob_Op_Nbody_Moments(**common, nbody_nn_path=MOMENTS_PATH, switch_dist=8.0, pair_cutoff=8.0,
                                     neighbor_cutoff=8.0, max_neighbors=None, diag_nn_path=DIAG_PATH,
                                     diag_cutoff=8.0)
+    if name in ("nemo_cur", "2b_cur"):
+        # the stack used in the paper's accuracy figures (benchmarks/paper_accuracy_v2.py): the exact-label 2b MLP
+        # ("t32"), the moments v3 many-body cross term and its diagonal retrained on it; "2b_cur" is the same pair net
+        # without many-body terms (M_mom_v3_2bx_diag / M_2b_sw8_2bx 2026-11-07..15)
+        spec = importlib.util.spec_from_file_location("paper_accuracy_v2", ROOT / "benchmarks" / "paper_accuracy_v2.py")
+        pa = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pa)
+        return pa.build_op("M_mom_v3_t32_diag" if name == "nemo_cur" else "M_2b_sw8_t32")
     if name == "b1_paper":
         return Mob_Op_Nbody(**common, nbody_nn_path="data/models/nbody_pinn_b1.pt", switch_dist=6.0)
     raise ValueError(name)

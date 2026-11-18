@@ -159,6 +159,22 @@ Vintage-matched (seeds 126–132 at both N) the gap is: φ=0.1: 4.22→5.07, φ=
 φ=0.2: 7.14→9.77.  **Recommendation:** delete the 12 files and regenerate with the current
 generator (one GPU truth pass, ~10 min/config) next time the fig3 numbers are refreshed.
 
+**Done 2026-10-11.** The 12 truths were regenerated with the current generator, 220–380 s each on the 4060. The legacy
+files are kept in `tmp/nbody_moments_truth/legacy_gap005/`. Every registered op was re-scored on those cells.
+
+New fig3 N=200 stack means:
+
+| φ | before | after |
+|---|---:|---:|
+| 0.05 | 2.60 | 2.59 |
+| 0.1 | 4.56 | 4.32 |
+| 0.15 | 6.36 | 6.09 |
+| 0.2 | 7.01 | 7.60 |
+
+φ = 0.2 rose because its fresh seeds 123 and 124 are hard configurations: 8.75 / 11.91 %, against `mfs_coarse` 1.8 /
+1.7 %. That is seed noise, not bias. The seed-123–125 effect was therefore real at φ = 0.1–0.15, but it was not a
+uniform inflation.
+
 ## 8. Implications
 
 - The N=300-vs-200 gap is structural for any operator that corrects a finite range and sums RPY

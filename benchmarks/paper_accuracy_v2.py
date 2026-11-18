@@ -47,10 +47,14 @@ SHAPE = "sphere"
 SELF_PATH = "data/models/self_interaction_model.pt"
 TWO_BODY_PATH = "data/models/two_body_combined_model.pt"
 TWO_BODY_WT = "data/models/combined_2body.wt"
+TWO_BODY_2BX_WT = "data/models/two_body_matrix_xfine.wt"  # the "2bx" net's state dict, for the GPU ops
 TWO_BODY_T32_WT = "data/models/two_body_mlp32_exact.wt"   # the "2b_t32" net's state dict, for the GPU ops
 HIGNN_ROOT = Path(os.environ.get("HIGNN_ROOT", "/home/shihab/throwaway/hignn"))  # Pan-group checkout (AGPL-3): referenced, never copied
 MODELS = {
     "3b": "data/models/3body_cross.pt",
+    # the same triplet net retrained on +s_vec residuals relative to the Xfine 2b net (experiments/train_3body_cross.py);
+    # run only on top of the "2bx" net (TWO_BODY_FOR)
+    "3b_2bx": "data/models/3body_cross_2bx.pt",
     "b1": "data/models/nbody_pinn_b1.pt",                      # paper Fig 3 (CPU)
     "b1_v2": "data/models/nbody_pinn_b1_v2.pt",
     "mom_old": "data/models/nbody_moments.pt",                 # moments model trained on the old rows
@@ -64,6 +68,13 @@ MODELS = {
     # v3 layout (nbody_moments.py: linear bases + class-2 TR bases), same selection as the pc8c pair model; the
     # sidecar carries bases/invariants (_assert_layout)
     "mom_v3_nb8lin_tr2_pc8c": "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt",   # v3: v2 bands, linear bases, split TR/RT (report §8)
+    # THE CURRENT NeMO STACK (2026-11-07): the same v3 pair + diag recipe retrained on residuals relative to the
+    # matrix-trained Xfine 2b net (data/multibody_v2_cache_pc8c_2bx, artifacts/two_body_matrix_report.md; pair = seed 412,
+    # experiments/runs_v2/v3_nb8lin_tr2_2bx_s412). Run only on top of the "2bx" net (TWO_BODY_FOR); its GPU weights are
+    # TWO_BODY_2BX_WT + experiments/<name>.wt.
+    "mom_v3_2bx": "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_2bx.pt",
+    "diag_2bx": "data/models/nbody_diag_v2_pc8c_2bx.pt",
+    "2bx": "data/models/two_body_matrix_xfine.pt",
     # THE CURRENT NeMO STACK (2026-11-15): the exact-label two-body MLP (TwoBodyMLP 4-32-32-10, fitted to the exact
     # two-sphere functions; the GPU evaluates it inside the pair kernel) + the same v3 pair (seed 412) / diag (seed 411)
     # recipes retrained on residuals relative to it (data/multibody_v2_cache_pc8c_t32). Run only on top of "2b_t32"
@@ -71,6 +82,9 @@ MODELS = {
     "mom_v3_t32": "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt",
     "diag_t32": "data/models/nbody_diag_v2_pc8c_t32.pt",
     "2b_t32": "data/models/two_body_mlp32_exact.pt",
+    # the triplet net retrained on residuals relative to the 2b MLP (experiments/train_3body_cross.py, its default);
+    # run only on top of "2b_t32"
+    "3b_t32": "data/models/3body_cross_t32.pt",
     "gpu_wt": "data/models/nbody_cross_tmp.wt",                # paper Fig 4 (GPU operator)
     # HIGNN baseline (src/hignn_ops.py): their shipped nn.Sequential pickles; 2b == nn/two_body_unbounded.pkl (the C++ engine's kernel)
     "hignn_2b": str(HIGNN_ROOT / "python/Saved_Model/Unbounded_try1/HIGNN_nn_2body.pkl"),
@@ -92,7 +106,9 @@ FIG4_REPEATS = {1000: 5, 1500: 5, 2000: 3, 2500: 3, 3000: 3,  # tapered seeds (r
 BASE_SEED = 123
 NEARFIELD_CUTOFF = 6.0
 
-TRUTH_DIR = ROOT / "tmp" / "nbody_moments_truth"
+# NEMO_TRUTH_DIR (--truth-dir) swaps the truth cache, e.g. tmp/nbody_moments_truth_bmfs (benchmarks/bmfs_uniform_truth.py);
+# an env var so the spawn workers see it too
+TRUTH_DIR = Path(os.environ.get("NEMO_TRUTH_DIR", ROOT / "tmp" / "nbody_moments_truth"))
 MAIN_CSV = ROOT / "data" / "paper_accuracy_v2.csv"
 PARTS_DIR = ROOT / "data" / "paper_accuracy_v2" / "parts"
 TABLES_MD = ROOT / "artifacts" / "paper_accuracy_v2_tables.md"
@@ -108,16 +124,28 @@ VEL_COLS = ["v_x", "v_y", "v_z", "w_x", "w_y", "w_z"]
 SELECTION = {"mom_old": (10, 6.0, 6.0), "mom_v2_k10_rc6": (10, 6.0, 6.0), "mom_v2_kinf_rc6": (None, 6.0, 6.0),
              "mom_v2_kinf_rc8": (None, 8.0, 6.0), "mom_v2_kinf_rc8_pc8": (None, 8.0, 8.0),
              "mom_v2_kinf_rc8_pc8c": (None, 8.0, 8.0), "mom_v3_nb8lin_tr2_pc8c": (None, 8.0, 8.0),
-             "mom_v3_t32": (None, 8.0, 8.0)}
+             "mom_v3_2bx": (None, 8.0, 8.0), "mom_v3_t32": (None, 8.0, 8.0)}
 # ops that stack a per-particle diagonal model on a pair moments model: op -> (pair model key, diag model key).
 # The diag model's labels subtract K_s over d <= its sidecar pair_cutoff, so it may only run at that pair_cutoff.
 DIAG_OPS = {"M_mom_v2_kinf_rc8_pc8_diag": ("mom_v2_kinf_rc8_pc8", "diag_v2_pc8"),
             "M_mom_v2_kinf_rc8_pc8c_diag": ("mom_v2_kinf_rc8_pc8c", "diag_v2_pc8c"),
             "M_mom_v3_nb8lin_tr2_pc8c_diag": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c"),
-            "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32")}
+            "M_mom_v3_nb8lin_tr2_pc8c_diag_pc6": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c"),
+            "M_mom_v3_2bx_diag": ("mom_v3_2bx", "diag_2bx"),
+            "M_mom_v3_2bx_diag_pc6": ("mom_v3_2bx", "diag_2bx"),
+            "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32"),
+            "M_mom_v3_t32_diag_pc6": ("mom_v3_t32", "diag_t32")}
 # ops whose two-body base is not the published net: op -> MODELS key of the 2b net (the n-body labels of the
-# _t32 models are residuals relative to it, so pair and base must match)
-TWO_BODY_FOR = {"M_2b_sw8_t32": "2b_t32", "M_mom_v3_t32_diag": "2b_t32"}
+# _2bx models are residuals relative to it, so pair and base must match)
+TWO_BODY_FOR = {"M_2b_sw8_2bx": "2bx",
+                "M_3b_sw8_2bx": "2bx", "M_3b_sw8_2bx_tc6": "2bx", "M_3b_sw8_2bx_full": "2bx",
+                "M_mom_v3_2bx": "2bx", "M_mom_v3_2bx_diag": "2bx", "M_mom_v3_2bx_diag_pc6": "2bx",
+                "M_2b_sw8_t32": "2b_t32", "M_3b_sw8_t32": "2b_t32", "M_mom_v3_t32": "2b_t32",
+                "M_mom_v3_t32_diag": "2b_t32", "M_mom_v3_t32_diag_pc6": "2b_t32"}
+# ops that gate the pair correction below the model's trained pair_cutoff: op -> gate. Only the off-diagonal pair
+# correction is gated; the 2b NN, neighbour selection and diagonal keep the model's ranges (8), as in
+# two_suspensions_1M.py --near-op moments-v3-pc6 (a timing variant, not a trained operating point).
+PAIR_GATE = {"M_mom_v3_nb8lin_tr2_pc8c_diag_pc6": 6.0, "M_mom_v3_2bx_diag_pc6": 6.0, "M_mom_v3_t32_diag_pc6": 6.0}
 PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summations",
                 "M_2b_sw8": "NeMO 2-body (2b NN to d=8)", "M_3b_sw8": "NeMO 3-body summations (2b NN to d=8, triplets <= 6)", "M_nbody_b1": "NeMO n-body (b1)",
                 "M_nbody_gpu": "NeMO n-body (GPU, Fig 4)", "mfs_coarse": "MFS coarse",
@@ -132,8 +160,20 @@ PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summ
                 "M_mom_v3_nb5lin_tr2_pc8c_diag": "moments v3 candidate (5 bands) + learned diagonal (superseded)",
                 "M_mom_v3_nb8lin_tr2_pc8c": "moments v3 (8 unit bands, linear bases, split TR/RT; no diag)",
                 "M_mom_v3_nb8lin_tr2_pc8c_diag": "NeMO v3 (moments v3 pair + learned diagonal)",
+                "M_mom_v3_nb8lin_tr2_pc8c_diag_pc6": "NeMO v3, pair correction gated at d <= 6 (pc6 timing variant)",
+                "M_2b_sw8_2bx": "NeMO 2-body, matrix-trained Xfine 2b net",
+                "M_3b_sw8_2bx": "NeMO 3-body summations on the Xfine 2b net (2b NN to d=8, triplets <= 8)",
+                "M_3b_sw8_2bx_tc6": "3-body summations on the Xfine 2b net, triplets <= 6 (= M_3b_sw8's range)",
+                "M_3b_sw8_2bx_full": "3-body summations on the Xfine 2b net, full trained block (TR = RT, angular kept)",
+                "M_mom_v3_2bx": "moments v3 on the Xfine 2b net (no diag)",
+                "M_mom_v3_2bx_diag": "NeMO v3 on the Xfine 2b net (pair + diag retrained) = previous NeMO (2026-11-07)",
+                "M_mom_v3_2bx_diag_pc6": "previous NeMO, pair correction gated at d <= 6 (pc6 timing variant)",
+                "M_mom_gpu_v3_2bx_diag": "previous NeMO (GPU, fp32 MLP)",
                 "M_2b_sw8_t32": "NeMO 2-body, exact-label 2b MLP (4-32-32-10)",
+                "M_3b_sw8_t32": "NeMO 3-body summations on the exact-label 2b MLP (2b NN to d=8, triplets <= 8)",
+                "M_mom_v3_t32": "moments v3 on the exact-label 2b MLP (no diag)",
                 "M_mom_v3_t32_diag": "NeMO v3 on the exact-label 2b MLP (pair + diag retrained) = current NeMO",
+                "M_mom_v3_t32_diag_pc6": "current NeMO, pair correction gated at d <= 6 (pc6 timing variant)",
                 "M_mom_gpu_v3_t32_diag": "current NeMO (GPU, fp32 MLP)",
                 "M_mom_gpu_pc8c_diag": "NeMO (moments pc8c + diag, GPU)",
                 "M_mom_gpu_v3_diag": "NeMO v3 (GPU, fp32 MLP)",
@@ -147,9 +187,12 @@ OP_ORDER = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nb
             "M_mom_v2_k10_rc6", "M_mom_v2_kinf_rc6", "M_mom_v2_kinf_rc8", "M_mom_v2_kinf_rc8_pc8",
             "M_mom_v2_kinf_rc8_pc8_diag", "M_mom_v2_kinf_rc8_pc8c", "M_mom_v2_kinf_rc8_pc8c_diag",
             "M_mom_v3_nb5lin_tr2_pc8c", "M_mom_v3_nb5lin_tr2_pc8c_diag",
-            "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag",
-            "M_2b_sw8_t32", "M_mom_v3_t32_diag",
-            "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
+            "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag", "M_mom_v3_nb8lin_tr2_pc8c_diag_pc6",
+            "M_2b_sw8_2bx", "M_3b_sw8_2bx", "M_3b_sw8_2bx_tc6", "M_3b_sw8_2bx_full",
+            "M_mom_v3_2bx", "M_mom_v3_2bx_diag", "M_mom_v3_2bx_diag_pc6",
+            "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6",
+            "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_mom_gpu_v3_2bx_diag",
+            "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
             "HIGNN_2b", "HIGNN_full", "SD", "SD_Minf", "mfs_coarse"]
 
 
@@ -266,7 +309,7 @@ def _assert_layout(op, pair_key: str):
 
 def build_op(name: str):
     two_body = MODELS[TWO_BODY_FOR[name]] if name in TWO_BODY_FOR else TWO_BODY_PATH
-    if name in ("M_rpy", "M_2b", "M_2b_sw8", "M_2b_sw8_t32"):
+    if name in ("M_rpy", "M_2b", "M_2b_sw8", "M_2b_sw8_2bx", "M_2b_sw8_t32"):
         from src.mob_op_2b_combined import NNMob
         return NNMob(SHAPE, SELF_PATH, two_body, nn_only=False, rpy_only=(name == "M_rpy"),
                      switch_dist=8.0 if name.startswith("M_2b_sw8") else 6.0)
@@ -275,6 +318,18 @@ def build_op(name: str):
         return NNMob3B(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_PATH, three_nn_path=MODELS["3b"],
                        nn_only=False, rpy_only=False, switch_dist=8.0 if name == "M_3b_sw8" else 6.0,
                        triplet_cutoff=6.0)
+    if name in ("M_3b_sw8_2bx", "M_3b_sw8_2bx_tc6", "M_3b_sw8_2bx_full"):
+        # 2bx base to 8, RPY beyond. The triplet data cover d_ts, d_tk <= 8, so triplets run to 8 (_tc6: M_3b_sw8's 6).
+        # Same usage as M_3b_sw8 (TT block of each triplet only); _full applies the block as trained (TR = RT, angular
+        # kept) -- a diagnostic: summed over ~100 neighbours its angular term is unreliable (report).
+        from src.mob_op_3body import NNMob3B
+        return NNMob3B(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=two_body, three_nn_path=MODELS["3b_2bx"],
+                       nn_only=False, rpy_only=False, switch_dist=8.0,
+                       triplet_cutoff=6.0 if name.endswith("_tc6") else 8.0, full_block=name.endswith("_full"))
+    if name == "M_3b_sw8_t32":  # as M_3b_sw8_2bx on the current stack's 2b MLP (triplets within 8, TT block only)
+        from src.mob_op_3body import NNMob3B
+        return NNMob3B(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=two_body, three_nn_path=MODELS["3b_t32"],
+                       nn_only=False, rpy_only=False, switch_dist=8.0, triplet_cutoff=8.0)
     if name in ("M_nbody_b1", "M_nbody_b1_v2"):
         from src.mob_op_nbody import Mob_Op_Nbody
         return Mob_Op_Nbody(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_PATH,
@@ -286,7 +341,7 @@ def build_op(name: str):
         max_neighbors, cutoff, pc = _selection_for(pair_key)
         op = Mob_Op_Nbody_Moments(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=two_body,
                                   nbody_nn_path=MODELS[pair_key], nn_only=False, rpy_only=False,
-                                  switch_dist=max(6.0, pc), pair_cutoff=pc, neighbor_cutoff=cutoff,
+                                  switch_dist=max(6.0, pc), pair_cutoff=PAIR_GATE.get(name, pc), neighbor_cutoff=cutoff,
                                   max_neighbors=max_neighbors, diag_nn_path=MODELS[diag_key],
                                   diag_cutoff=_diag_sidecar_for(diag_key))
         _assert_layout(op, pair_key)
@@ -296,6 +351,9 @@ def build_op(name: str):
     if name in ("M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16"):  # fp16 = the production MLP precision
         return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.wt",
                                   fp16=name.endswith("_fp16"))
+    if name == "M_mom_gpu_v3_2bx_diag":  # GPU twin of M_mom_v3_2bx_diag (the current stack)
+        return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_2bx.wt",
+                                  diag_wt="experiments/nbody_diag_v2_pc8c_2bx.wt", two_body_wt=TWO_BODY_2BX_WT)
     if name == "M_mom_gpu_v3_t32_diag":  # GPU twin of M_mom_v3_t32_diag (the current stack; 2b MLP in the pair kernel)
         return _GpuMomentsAdapter("experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt",
                                   diag_wt="experiments/nbody_diag_v2_pc8c_t32.wt", two_body_wt=TWO_BODY_T32_WT)
@@ -305,7 +363,7 @@ def build_op(name: str):
         from src.mob_op_nbody_moments import Mob_Op_Nbody_Moments
         key = name[len("M_"):]
         max_neighbors, cutoff, pc = _selection_for(key)
-        op = Mob_Op_Nbody_Moments(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_PATH,
+        op = Mob_Op_Nbody_Moments(shape=SHAPE, self_nn_path=SELF_PATH, two_nn_path=two_body,
                                   nbody_nn_path=MODELS[key], nn_only=False, rpy_only=False,
                                   switch_dist=max(6.0, pc), pair_cutoff=pc, neighbor_cutoff=cutoff,
                                   max_neighbors=max_neighbors)
@@ -396,12 +454,14 @@ class _GpuRpyAdapter(_GpuMomentsAdapter):
 CPU_OPS = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nbody_b1_v2", "M_mom_old", "M_mom_v2_k10_rc6",
            "M_mom_v2_kinf_rc6", "M_mom_v2_kinf_rc8", "M_mom_v2_kinf_rc8_pc8", "M_mom_v2_kinf_rc8_pc8_diag",
            "M_mom_v2_kinf_rc8_pc8c", "M_mom_v2_kinf_rc8_pc8c_diag",
-           "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag",
-           "M_2b_sw8_t32", "M_mom_v3_t32_diag"]
+           "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag", "M_mom_v3_nb8lin_tr2_pc8c_diag_pc6",
+           "M_2b_sw8_2bx", "M_3b_sw8_2bx", "M_mom_v3_2bx", "M_mom_v3_2bx_diag", "M_mom_v3_2bx_diag_pc6",
+           "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6"]
 GPU_OPS = ["mfs_coarse", "M_nbody_gpu", "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16",
-           "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
+           "M_mom_gpu_v3_2bx_diag", "M_mom_gpu_v3_t32_diag", "M_rpy_gpu",
            "HIGNN_2b", "HIGNN_full"]
-OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_nbody_b1": "b1", "M_nbody_b1_v2": "b1_v2", "M_mom_old": "mom_old",
+OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_3b_sw8_2bx": ("3b_2bx", "2bx"), "M_3b_sw8_2bx_tc6": ("3b_2bx", "2bx"),
+            "M_3b_sw8_2bx_full": ("3b_2bx", "2bx"), "M_nbody_b1": "b1", "M_nbody_b1_v2": "b1_v2", "M_mom_old": "mom_old",
             "M_mom_v2_k10_rc6": "mom_v2_k10_rc6", "M_mom_v2_kinf_rc6": "mom_v2_kinf_rc6",
             "M_mom_v2_kinf_rc8": "mom_v2_kinf_rc8", "M_mom_v2_kinf_rc8_pc8": "mom_v2_kinf_rc8_pc8",
             "M_mom_v2_kinf_rc8_pc8_diag": ("mom_v2_kinf_rc8_pc8", "diag_v2_pc8"),
@@ -409,7 +469,12 @@ OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_nbody_b1": "b1", "M_nbody_b1_v2":
             "M_mom_v2_kinf_rc8_pc8c_diag": ("mom_v2_kinf_rc8_pc8c", "diag_v2_pc8c"),
             "M_mom_v3_nb8lin_tr2_pc8c": "mom_v3_nb8lin_tr2_pc8c",
             "M_mom_v3_nb8lin_tr2_pc8c_diag": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c"),
-            "M_2b_sw8_t32": "2b_t32", "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32", "2b_t32"),
+            "M_mom_v3_nb8lin_tr2_pc8c_diag_pc6": ("mom_v3_nb8lin_tr2_pc8c", "diag_v2_pc8c"),
+            "M_2b_sw8_2bx": "2bx", "M_mom_v3_2bx": ("mom_v3_2bx", "2bx"), "M_mom_v3_2bx_diag": ("mom_v3_2bx", "diag_2bx", "2bx"),
+            "M_mom_v3_2bx_diag_pc6": ("mom_v3_2bx", "diag_2bx", "2bx"),
+            "M_2b_sw8_t32": "2b_t32", "M_3b_sw8_t32": ("3b_t32", "2b_t32"), "M_mom_v3_t32": ("mom_v3_t32", "2b_t32"),
+            "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32", "2b_t32"),
+            "M_mom_v3_t32_diag_pc6": ("mom_v3_t32", "diag_t32", "2b_t32"),
             "M_nbody_gpu": "gpu_wt",
             "HIGNN_2b": "hignn_2b", "HIGNN_full": ("hignn_2b", "hignn_3b", "hignn_self")}
 
@@ -742,7 +807,14 @@ def main():
     ap.add_argument("--skip-done", action="store_true", help="skip (case, op) rows already in the CSV/parts")
     ap.add_argument("--tag", default="", help="suffix appended to op names (model variants)")
     ap.add_argument("--models", nargs="*", default=[], metavar="KEY=PATH", help="override model paths, e.g. mom_v2_k10_rc6=runs/x/model.pt")
+    ap.add_argument("--truth-dir", type=Path, default=None,
+                    help="read truths from here instead of tmp/nbody_moments_truth (sets NEMO_TRUTH_DIR; use with --csv)")
+    ap.add_argument("--csv", type=Path, default=None, help="write rows here instead of the main CSV")
     args = ap.parse_args()
+    if args.truth_dir is not None:
+        global TRUTH_DIR
+        os.environ["NEMO_TRUTH_DIR"] = str(args.truth_dir.resolve())
+        TRUTH_DIR = args.truth_dir.resolve()
     for kv in args.models:
         k, v = kv.split("=", 1)
         assert k in MODELS, k
@@ -766,7 +838,8 @@ def main():
     if len(all_cases) < n_all:
         print(f"[cases] dropped {n_all - len(all_cases)} fig4g cells with no gravity truth file")
     print(f"[cases] {len(all_cases)} configurations: " + ", ".join(f"{e}:{sum(c['exp'] == e for c in all_cases)}" for e in args.exp))
-    out_csv = MAIN_CSV
+    out_csv = args.csv or MAIN_CSV
+    assert args.truth_dir is None or args.csv is not None, "--truth-dir needs --csv: never mix truths in the main CSV"
     if args.part:
         PARTS_DIR.mkdir(parents=True, exist_ok=True)
         jid = os.environ.get("SLURM_JOB_ID", str(os.getpid()))

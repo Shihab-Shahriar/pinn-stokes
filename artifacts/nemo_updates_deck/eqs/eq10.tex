@@ -1,0 +1,18 @@
+\documentclass[border=2pt,varwidth=24cm]{standalone}
+\input{preamble}
+\begin{document}
+$\displaystyle
+\begin{aligned}
+\mathbf{U}_{i}\approx
+&\underbrace{\left[
+\boldsymbol{m}^{(1)}\!\left(\mathbf{X}_{i}\right)
++ \textcolor{refc}{\sum_{j\neq i} \boldsymbol{m}_{s}^{(2)}\!\left(\mathbf{X}_{i},\mathbf{X}_{j}\right)}
++ \textcolor{newc}{\boldsymbol{m}_{s}^{(n)}\!\left(\mathbf{X}_{i},\mathcal{N}_{i}\right)}
+\right]\boldsymbol{\mathcal{F}}_{i}}_{\substack{\text{diagonal block}\\ M_{ii}\ \text{contribution}}}
+\\
+&+\underbrace{\sum_{j\neq i}\left[
+\textcolor{refc}{\boldsymbol{m}_{t}^{(2)}\!\left(\mathbf{X}_{i},\mathbf{X}_{j}\right)}
++ \textcolor{newc}{\boldsymbol{m}_{t}^{(n)}\!\left(\mathbf{X}_{i},\mathbf{X}_{j},\mathcal{N}_{ij}\right)}
+\right]\boldsymbol{\mathcal{F}}_{j}}_{\substack{\text{off-diagonal block}\\ M_{ij},\ j\neq i}}
+\end{aligned}$
+\end{document}

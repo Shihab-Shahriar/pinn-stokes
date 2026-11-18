@@ -3,13 +3,20 @@
 dataset-v2 validation subset.
 
 The four stages are the shipped operators, each evaluated end-to-end on sampled validation
-configurations (truth = the configuration's full MFS grand mobility matrix from data/multibody_v2/):
-  2b       2-body only                    NNMob (self + 2-body NN within 6, RPY beyond)
-  b1       + n-body (l=1)                 Mob_Op_Nbody, nbody_pinn_b1_v2.pt (K=10, r_c=6)
-  moments  + n-body moments (l=2)         Mob_Op_Nbody_Moments, v3 pair model
-                                          nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt
+configurations (truth = the configuration's full MFS grand mobility matrix from data/multibody_v2/).
+The current stack (2026-11-15) runs on the exact-label two-body MLP (two_body_mlp32_exact.pt) with the n-body
+models retrained on residuals relative to it (the _t32 models):
+  2b       2-body only                    NNMob (self + 2-body NN within 6, RPY beyond), the 2b MLP
+  b1       2-body + K=10 neighbour network Mob_Op_Nbody, nbody_pinn_b1_v2.pt (K=10, r_c=6) on the published 2b net
+                                          it was trained against; the earlier n-body correction, drawn as a reference
+                                          row in the bar figure
+  moments  + n-body correction (moments)  Mob_Op_Nbody_Moments, v3 pair model
+                                          nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt
                                           (all neighbours, r_c=8, pair_cutoff=switch_dist=8)
-  diag     + learned diagonal             ... + nbody_diag_v2_pc8c.pt (locked to pair_cutoff=8)
+  diag     + learned diagonal             ... + nbody_diag_v2_pc8c_t32.pt (locked to pair_cutoff=8)
+2026-11-07..15 the 2b/moments/diag stages were the Xfine matrix-trained 2b net (two_body_matrix_xfine.pt) + the _2bx
+models; until 2026-11-07 the published 2b net + nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt + nbody_diag_v2_pc8c.pt.
+The _2bx and _t32 caches (data/multibody_v2_cache_pc8c_{2bx,t32}) have the same configurations and split.
 Configurations are sampled from the validation split of the pc8c cache (all four families, chain included);
 the figure pools --families (default: the three box families, as in the original Figure 2).
 PRMSE is pooled over all sampled configurations (L2 of the stacked errors / L2 of the stacked truth,
@@ -18,7 +25,7 @@ as in the original Figure 2), translational and rotational separately.
     TORCH_COMPILE_DISABLE=1 python figures/fig2_nbody_acc.py                  # eval + figures
     python figures/fig2_nbody_acc.py --plot-only                              # re-render from the CSV
 
-Outputs: figures/fig2_nbody_acc.{pdf,png} (log-scale arrow chart), figures/fig2_nbody_acc_bars.{pdf,png}
+Outputs: figures/fig2_nbody_acc.pdf (log-scale arrow chart), figures/fig2_nbody_acc_bars.pdf
 (horizontal ablation bars, the paper's Figure 2) and figures/fig2_nbody_acc.csv (per-config errors).
 """
 from __future__ import annotations
@@ -42,13 +49,14 @@ os.environ.setdefault("TORCH_COMPILE_DISABLE", "1")  # accuracy work
 
 FAMILIES = ["uniform", "grown", "lattice", "chain"]
 SELF_PATH = "data/models/self_interaction_model.pt"
-TWO_BODY_PATH = "data/models/two_body_combined_model.pt"
+TWO_BODY_PATH = "data/models/two_body_mlp32_exact.pt"         # the current stack's 2b net
+TWO_BODY_B1 = "data/models/two_body_combined_model.pt"         # the published 2b net, b1's base
 STAGES = ["2b", "b1", "moments", "diag"]
 STAGE_LABELS = {"2b": "2-body only", "b1": r"+ $n$-body ($\ell=1$)",
                 "moments": r"+ $n$-body moments ($\ell=2$)", "diag": "+ learned diagonal"}
 # Okabe-Ito, warm -> cool; the endpoints are Figure 2's original pair (#D55E00 / #0072B2).
-PAIR_MODEL = "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt"
-DIAG_MODEL = "data/models/nbody_diag_v2_pc8c.pt"
+PAIR_MODEL = "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt"
+DIAG_MODEL = "data/models/nbody_diag_v2_pc8c_t32.pt"
 STAGE_COLORS = {"2b": "#D55E00", "b1": "#E69F00", "moments": "#56B4E9", "diag": "#0072B2"}
 C_CONN = "#BDBDBD"
 INK = "#2F2F2F"
@@ -63,7 +71,8 @@ def build_ops():
     mom = dict(common, nbody_nn_path=PAIR_MODEL,
                switch_dist=8.0, pair_cutoff=8.0, neighbor_cutoff=8.0, max_neighbors=None)
     ops = {"2b": NNMob(**common),
-           "b1": Mob_Op_Nbody(**common, nbody_nn_path="data/models/nbody_pinn_b1_v2.pt", switch_dist=6.0),
+           "b1": Mob_Op_Nbody(**dict(common, two_nn_path=TWO_BODY_B1), nbody_nn_path="data/models/nbody_pinn_b1_v2.pt",
+                              switch_dist=6.0),
            "moments": Mob_Op_Nbody_Moments(**mom),
            "diag": Mob_Op_Nbody_Moments(**mom, diag_nn_path=DIAG_MODEL, diag_cutoff=8.0)}
     for stage in ("moments", "diag"):
@@ -173,24 +182,31 @@ def plot(df: pd.DataFrame, out_stem: Path):
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.002), ncol=2, frameon=False,
               fontsize=7.5, handletextpad=0.3, columnspacing=0.9, borderaxespad=0.2)
     fig.tight_layout()
-    for ext in ("pdf", "png"):
-        fig.savefig(out_stem.with_suffix(f".{ext}"), dpi=600, bbox_inches="tight")
-    print(f"-> {out_stem}.pdf, {out_stem}.png")
+    fig.savefig(out_stem.with_suffix(".pdf"), dpi=600, bbox_inches="tight")
+    print(f"-> {out_stem}.pdf")
+
+
+# The paper's Figure 2: the shipped stack one component per row (each bar adds one term to the
+# bar above it). The earlier K=10 neighbour network (b1) is still evaluated and printed, but no
+# longer drawn.
+BAR_ROWS = [("2b", "NeMO 2-body", STAGE_COLORS["2b"]),
+            ("moments", "+ $n$-body correction (band moments)", STAGE_COLORS["moments"]),
+            ("diag", "+ learned diagonal (= NeMO)", STAGE_COLORS["diag"])]
 
 
 def plot_bars(df: pd.DataFrame, out_stem: Path):
-    """Horizontal ablation bars: one panel per velocity type, stages top to bottom, value at each tip."""
+    """Horizontal ablation bars: one panel per velocity type, rows top to bottom, value at each tip."""
     import matplotlib.pyplot as plt
 
     p = pooled_prmse(df)
     groups = [("Translational PRMSE", "lin"), ("Rotational PRMSE", "ang")]
-    y = np.arange(len(STAGES))
+    ys = np.arange(len(BAR_ROWS), dtype=float)
     xmax = p.values.max() * 1.22  # shared scale, room for the tip labels
-    fig, axes = plt.subplots(1, 2, figsize=(6.0, 1.9), sharey=True, gridspec_kw=dict(wspace=0.08))
+    fig, axes = plt.subplots(1, 2, figsize=(6.0, 1.75), sharey=True, gridspec_kw=dict(wspace=0.08))
     for ax, (title, col) in zip(axes, groups):
-        vals = p[col].values
-        ax.barh(y, vals, height=0.62, color=[STAGE_COLORS[s] for s in STAGES], edgecolor="none", zorder=2)
-        for yi, v in zip(y, vals):
+        for yi, (stage, _, color) in zip(ys, BAR_ROWS):
+            v = p.loc[stage, col]
+            ax.barh(yi, v, height=0.62, color=color, edgecolor="none", zorder=2)
             ax.text(v + xmax * 0.015, yi, f"{v:.1f}%", ha="left", va="center", fontsize=8.5, color=INK)
         ax.set_title(title, fontsize=9, color=INK, loc="left", pad=4)
         ax.set_xlim(0, xmax)
@@ -200,12 +216,11 @@ def plot_bars(df: pd.DataFrame, out_stem: Path):
             ax.spines[sp].set_visible(False)
         ax.spines["left"].set_color("#BDBDBD")
         ax.spines["left"].set_linewidth(0.8)
-    axes[0].set_yticks(y)
-    axes[0].set_yticklabels([STAGE_LABELS[s] for s in STAGES], fontsize=8.5, color=INK)
-    axes[0].set_ylim(len(STAGES) - 0.5, -0.5)  # 2-body on top
-    for ext in ("pdf", "png"):
-        fig.savefig(out_stem.with_suffix(f".{ext}"), dpi=600, bbox_inches="tight")
-    print(f"-> {out_stem}.pdf, {out_stem}.png")
+    axes[0].set_yticks(ys)
+    axes[0].set_yticklabels([r[1] for r in BAR_ROWS], fontsize=8.5, color=INK)
+    axes[0].set_ylim(ys[-1] + 0.5, -0.5)  # 2-body on top
+    fig.savefig(out_stem.with_suffix(".pdf"), dpi=600, bbox_inches="tight")
+    print(f"-> {out_stem}.pdf")
 
 
 def main():

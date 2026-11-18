@@ -36,6 +36,7 @@ import csv
 from pathlib import Path
 
 import numpy as np
+import matplotlib.ticker
 import matplotlib.pyplot as plt
 
 def comp_operators():
@@ -81,30 +82,30 @@ FIG11_CSV = Path(__file__).resolve().parents[1] / "data" / "fig11_breakdown_h200
 FIG11_SIZES = (10_000, 50_000, 100_000, 200_000, 1_000_000)
 FIG11_OPERATORS = (
     ("FMM_2body_RPY", "RPY", "#4C78A8", "o"),
-    ("FMM_2body_NN", "NeMO (excl. nbody)", "#F58518", "s"),
+    ("FMM_2body_NN", "NeMO 2-body", "#F58518", "s"),
     ("FMM_Nbody_NN", "NeMO", "#54A24B", "^"),
 )
 # Panel (b) stacks these, bottom first.
 FIG11_COMPONENTS = (
-    ("far_ms", "far-field", "#4C78A8"),
+    ("far_ms", "far field", "#4C78A8"),
     ("self2b_ms", "self + 2-body", "#F58518"),
-    ("nbody_ms", "nbody correction", "#54A24B"),
+    ("nbody_ms", "n-body correction", "#54A24B"),
     ("nsearch_ms", "neighbor search", "#B279A2"),
 )
 
 
-def _load_fig11(backend):
+def _load_fig11(backend, csv_path=FIG11_CSV):
     """Rows for one far-field backend, keyed by (N, operator).
 
     Measured by benchmarks/figure11_breakdown.py. The published figure's
     numbers lived in a hand-transcribed dict in figures/plot_runtime_breakdown.py
     (kept for provenance); reading a CSV here makes the figure reproducible.
     """
-    with FIG11_CSV.open() as fh:
+    with csv_path.open() as fh:
         rows = [r for r in csv.DictReader(fh) if r["backend"] == backend]
     if not rows:
         raise SystemExit(
-            f"no '{backend}' rows in {FIG11_CSV}; run\n"
+            f"no '{backend}' rows in {csv_path}; run\n"
             f"  python benchmarks/figure11_breakdown.py --backend {backend}")
     return {(int(r["n"]), r["operator"]): r for r in rows}
 
@@ -113,11 +114,14 @@ def _size_label(n):
     return f"{n // 1_000_000}M" if n >= 1_000_000 else f"{n // 1000}k"
 
 
-def runtime_breakdown(backend="widebvh"):
+def runtime_breakdown(backend="widebvh", csv_path=FIG11_CSV, nbody_op="FMM_Nbody_NN",
+                      out_stem="figures/runtime_summary_two_panel", exts=("png", "pdf")):
     """Figure 11: where one mobility application spends its time (H200).
 
     (a) total wall time of the three operators against N; (b) the full NeMO
-    operator's time split into its four components.
+    operator's time split into its four components. `nbody_op` names the full
+    operator's row in `csv_path` (FMM_Nbody_NN for the published K=10 model,
+    FMM_Nbody_Moments for the v3 moments stack).
 
     Panel (a) plots the operator's own end-to-end timer rather than the sum of
     panel (b)'s segments: the segments leave ~0.6 ms of tensor staging and the
@@ -125,8 +129,8 @@ def runtime_breakdown(backend="widebvh"):
     figure summed the segments and happened to land on the right answer because
     it also double-counted the neighbour search by about the same amount.
     """
-    rows = _load_fig11(backend)
-    sizes = [n for n in FIG11_SIZES if (n, "FMM_Nbody_NN") in rows]
+    rows = _load_fig11(backend, csv_path)
+    sizes = [n for n in FIG11_SIZES if (n, nbody_op) in rows]
     assert sizes, f"no usable rows for backend {backend!r}"
     x = np.arange(len(sizes))
 
@@ -134,49 +138,72 @@ def runtime_breakdown(backend="widebvh"):
         1, 2, figsize=(11, 4.2), gridspec_kw={"width_ratios": [1.08, 1.0]})
     fig.patch.set_facecolor("white")
 
+    # Panel (a) on log-log axes at the true sizes: the grid is uneven (10k..1M),
+    # so evenly spaced categories joined by lines would fake the curve shapes.
     for op, label, color, marker in FIG11_OPERATORS:
+        op = nbody_op if op == "FMM_Nbody_NN" else op
         totals = [float(rows[(n, op)]["total_gpu_ms"]) for n in sizes]
-        ax_total.plot(x, totals, color=color, marker=marker, linewidth=2.0,
+        ax_total.plot(sizes, totals, color=color, marker=marker, linewidth=2.0,
                       markersize=5.5, label=label)
 
     ax_total.set_title("(a) Total wall time", loc="left")
     ax_total.set_ylabel("Runtime (ms)")
     ax_total.legend(frameon=False, loc="upper left")
+    ax_total.set_xscale("log")
+    ax_total.set_yscale("log")
+    ax_total.set_xticks(sizes)
+    ax_total.set_xticklabels([_size_label(n) for n in sizes])
+    ax_total.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    ax_total.set_yticks([10, 30, 100, 300])
+    ax_total.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax_total.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda y, _: f"{y:g}"))
 
     bottom = np.zeros(len(sizes))
     for key, label, color in FIG11_COMPONENTS:
-        values = np.array([float(rows[(n, "FMM_Nbody_NN")][key]) for n in sizes])
+        values = np.array([float(rows[(n, nbody_op)][key]) for n in sizes])
         ax_break.bar(x, values, width=0.68, bottom=bottom, color=color,
                      edgecolor="none", linewidth=0, label=label)
         bottom += values
 
-    ax_break.set_title("(b) Full NeMO breakdown", loc="left")
+    ax_break.set_title("(b) NeMO breakdown", loc="left")
     ax_break.set_ylabel("Runtime (ms)")
     ax_break.legend(frameon=False, loc="upper left")
 
+    ax_break.set_xticks(x)
+    ax_break.set_xticklabels([_size_label(n) for n in sizes])
+    ax_break.set_ylim(bottom=0)
     for ax in (ax_total, ax_break):
         ax.set_facecolor("white")
-        ax.set_xlabel("Problem size")
-        ax.set_xticks(x)
-        ax.set_xticklabels([_size_label(n) for n in sizes])
-        ax.set_ylim(bottom=0)
+        ax.set_xlabel("Number of particles $N$")
         ax.grid(False)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
 
     fig.tight_layout()
-    for ext in ("png", "pdf"):
-        fig.savefig(f"figures/runtime_summary_two_panel.{ext}", dpi=600,
-                    bbox_inches="tight")
-    print("wrote figures/runtime_summary_two_panel.{png,pdf}")
+    for ext in exts:
+        fig.savefig(f"{out_stem}.{ext}", dpi=600, bbox_inches="tight")
+    print(f"wrote {out_stem}.{{{','.join(exts)}}}")
 
     print("\n        N     total    far    self+2b   nbody  nsearch  far share")
     for n in sizes:
-        r = rows[(n, "FMM_Nbody_NN")]
+        r = rows[(n, nbody_op)]
         tot = float(r["total_gpu_ms"])
         print(f" {n:>8,}  {tot:8.2f} {float(r['far_ms']):7.2f} "
               f"{float(r['self2b_ms']):9.2f} {float(r['nbody_ms']):8.2f} "
               f"{float(r['nsearch_ms']):7.2f} {float(r['far_ms']) / tot:9.1%}")
+
+
+# The same figure for the current NeMO (v3 moments pair + pc8c diagonal, switch 8,
+# widebvh fp32 level 3), measured 2026-09-26 by slurm/h200_v3/fig11.sbatch
+# (artifacts/h200_v3_timing_report.md). All three operators run at switch 8 there,
+# so the RPY and 2-body curves are not those of the published (switch 6) figure.
+FIG11_V3_CSV = FIG11_CSV.with_name("fig11_breakdown_h200_v3_f32l3.csv")
+
+
+def runtime_breakdown_v3():
+    """Figure 11 for the v3 NeMO; PDF only."""
+    runtime_breakdown(csv_path=FIG11_V3_CSV, nbody_op="FMM_Nbody_Moments",
+                      out_stem="figures/runtime_summary_two_panel_v3", exts=("pdf",))
 
 
 FIG12_CSV = Path(__file__).resolve().parents[1] / "data" / "fig12_scaling_h200.csv"
@@ -215,7 +242,7 @@ def scaling_test(backend="widebvh"):
     ax.bar(x, total_times_ms, width=0.6, color="#0072B2", alpha=0.85,
            label="H200 runtime")
 
-    ax.set_xlabel("N (particles)")
+    ax.set_xlabel("Number of particles $N$")
     ax.set_ylabel("Total time (ms)")
     ax.set_xticks(x)
     ax.set_xticklabels([f"{n // 1000}k" for n in n_values])
@@ -272,6 +299,9 @@ FIG12_VS_SIZES = (50_000, 200_000, 500_000, 1_000_000, 1_500_000)
 # sweep (slurm/h200_v3), RTX 5090 from a RunPod pod (cloud/runpod_bench.py run fig12).
 FIG12_H200_V3_CSV = FIG12_CSV.with_name("fig12_scaling_h200_v3_f32l3.csv")
 FIG12_5090_V3_CSV = FIG12_CSV.with_name("fig12_scaling_5090_v3_f32l3.csv")
+# RTX 4060 Laptop (8 GB, 55 W): the same protocol as the 5090 (one process per size,
+# --warmup 400 up to 200k) through docker/run_local.sh, 2026-10-18.
+FIG12_4060_V3_CSV = FIG12_CSV.with_name("fig12_scaling_4060_v3_f32l3.csv")
 
 
 def scaling_test_h200_vs_5090(backend="widebvh", h200_csv=FIG12_H200_F32L2_CSV,
@@ -318,7 +348,7 @@ def scaling_test_h200_vs_5090(backend="widebvh", h200_csv=FIG12_H200_F32L2_CSV,
            edgecolor=c_5090, linewidth=0.7, hatch="//",
            label="RTX 5090 runtime")
 
-    ax.set_xlabel("N (particles)")
+    ax.set_xlabel("Number of particles $N$")
     ax.set_ylabel("Total time (ms)")
     ax.set_xticks(x)
     ax.set_xticklabels([_n_label(n) for n in n_values])
@@ -386,7 +416,7 @@ def scaling_test_backends():
         ax.bar(x + off, [float(r["far_ms"]) for r in rows], width=w,
                color=c_far, alpha=0.95, label=f"{label} (far field)")
 
-    ax.set_xlabel("N (particles)")
+    ax.set_xlabel("Number of particles $N$")
     ax.set_ylabel("Time per mobility application (ms)")
     ax.set_xticks(x)
     ax.set_xticklabels([f"{n // 1000}k" for n in n_values])
@@ -400,14 +430,92 @@ def scaling_test_backends():
     print("wrote figures/grand_M_far_field_ab.{png,pdf}")
 
 
-def scaling_test_h200_vs_5090_v3():
-    """Figure 12 for the v3 NeMO; PDF only."""
-    scaling_test_h200_vs_5090(h200_csv=FIG12_H200_V3_CSV, r5090_csv=FIG12_5090_V3_CSV,
-                              out_stem="figures/gpu_scaling_h200_vs_5090_v3", exts=("pdf",))
+def scaling_test_h200_vs_5090_v3(backend="widebvh",
+                                 out_stem="figures/gpu_scaling_h200_vs_5090_v3"):
+    """Figure 12 for the v3 NeMO (paper Fig 13); PDF only.
+
+    Two panels at the size of the Figure 11 breakdown: (a) runtime vs N on
+    log-log axes with a dotted linear-scaling guide, (b) throughput vs N. Every
+    measured size (50k..2M) at its true position; one y-axis per panel, since
+    throughput is just N / runtime and the old bars + twin-axis lines drew it
+    twice. The GPU colours are kept off the operator palette (RPY blue, NeMO
+    2-body orange, NeMO red); the H200 is solid with circles, the RTX 5090
+    dashed with squares and the RTX 4060 Laptop (drawn when its CSV exists)
+    dash-dot with triangles, so the cards survive greyscale.
+    """
+    gpus = (("H200", FIG12_H200_V3_CSV, "#5E3C99", dict(ls="-", marker="o")),
+            ("RTX 5090", FIG12_5090_V3_CSV, "#009E9A", dict(ls="--", marker="s")))
+    if FIG12_4060_V3_CSV.exists():
+        gpus += (("RTX 4060 Laptop", FIG12_4060_V3_CSV, "#9A6A00", dict(ls="-.", marker="^")),)
+    data = {}
+    for name, path, _, _ in gpus:
+        rows = _load_fig12_csv(path, backend)
+        data[name] = (np.array([int(r["n"]) for r in rows]),
+                      np.array([float(r["total_ms"]) for r in rows]),
+                      np.array([float(r["updates_per_sec"]) for r in rows]) / 1e6)
+    n_all = sorted(set().union(*(set(d[0]) for d in data.values())))
+
+    fig, (ax_t, ax_u) = plt.subplots(1, 2, figsize=(11, 4.2))
+    for name, _, color, style in gpus:
+        n, t, u = data[name]
+        kw = dict(color=color, lw=2.0, ms=5.5, mec="white", mew=0.8, **style)
+        ax_t.plot(n, t, label=name, **kw)
+        ax_u.plot(n, u, **kw)
+        # Direct label at the line end; the H200 sits below the 5090 there.
+        dy = {"H200": -9, "RTX 5090": 7}.get(name, 0)
+        ax_u.annotate(name.replace(" Laptop", "\nLaptop"), (n[-1], u[-1]), xytext=(6, dy),
+                      textcoords="offset points", va="center", fontsize=9, color="#333333")
+
+    # Linear-scaling guide through the H200's 1M point.
+    n_ref, t_ref = 1_000_000, data["H200"][1][list(data["H200"][0]).index(1_000_000)]
+    guide = np.array([n_all[0], n_all[-1]])
+    ax_t.plot(guide, t_ref * guide / n_ref, color="0.55", lw=1.0, ls=":", zorder=0,
+              label=r"linear scaling ($\propto N$)")
+
+    ax_t.set_title("(a) Runtime", loc="left")
+    ax_t.set_ylabel("Runtime (ms)")
+    ax_t.set_yscale("log")
+    t_max = max(d[1].max() for d in data.values())
+    ax_t.set_yticks([y for y in (30, 100, 300, 1000, 3000, 10000) if y <= t_max * 1.5])
+    ax_t.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax_t.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda y, _: f"{y:g}"))
+    ax_t.legend(frameon=False, loc="upper left")
+
+    ax_u.set_title("(b) Throughput", loc="left")
+    ax_u.set_ylabel("Throughput (M particle updates/s)")
+    ax_u.set_ylim(0, 2.4)
+
+    ticks = [50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000]
+    for ax in (ax_t, ax_u):
+        ax.set_xscale("log")
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([_n_label(n) for n in ticks])
+        ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+        ax.set_xlim(n_all[0] * 0.85, n_all[-1] * 1.35)  # room for the direct labels in (b)
+        ax.set_xlabel("Number of particles $N$")
+        ax.grid(True, which="major", color="#e3e3e3", lw=0.8)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+    fig.tight_layout()
+    fig.savefig(f"{out_stem}.pdf", bbox_inches="tight")
+    print(f"wrote {out_stem}.pdf")
+    others = [name for name, _, _, _ in gpus[1:]]
+    print("\n        N   H200 ms" + "".join(f"  {o:>16} ms  /H200" for o in others))
+    h = data["H200"]
+    for i, n in enumerate(h[0]):
+        line = f" {n:>8,} {h[1][i]:9.1f}"
+        for o in others:
+            j = list(data[o][0]).index(n)
+            line += f"  {data[o][1][j]:19.1f} {data[o][1][j] / h[1][i]:6.2f}"
+        print(line)
 
 
 if __name__ == "__main__":
     runtime_breakdown()
+    if FIG11_V3_CSV.exists():
+        runtime_breakdown_v3()
     scaling_test()
     scaling_test_h200_vs_5090()
     if FIG12_5090_V3_CSV.exists():

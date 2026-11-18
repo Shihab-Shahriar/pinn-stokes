@@ -1,0 +1,8 @@
+\documentclass[border=2pt,varwidth=24cm]{standalone}
+\input{preamble}
+\begin{document}
+$\displaystyle
+\mathbf{U}_i \approx \boldsymbol{\alpha}_1(\mathbf{X}_i) \cdot \mathbf{F}_i
++ \sum_{\substack{j=1 \\ j \neq i}}^{N} \left[ f_s(\mathbf{X}_i, \mathbf{X}_j) \cdot \mathbf{F}_i + f_t(\mathbf{X}_i, \mathbf{X}_j) \cdot \mathbf{F}_j \right]
++ \sum_{\substack{j,k=1 \\ j \neq i, k \neq i}}^{N} f_{nb}(\mathbf{X}_i, \mathbf{X}_j, \mathcal{N}(k)) \cdot \mathbf{F}_j$
+\end{document}

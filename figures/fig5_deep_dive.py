@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Figure 5 (spatial structure of the NeMO prediction in the opposing-force experiment),
-regenerated with the new NeMO stack: Mob_Op_Nbody_Moments with the pc8 moments pair model
-(nbody_moments_v2_kinf_rc8_pc8.pt) + learned per-particle diagonal (nbody_diag_v2_pc8.pt),
-pair_cutoff = switch_dist = 8.
+"""Figure 5 (spatial structure of the NeMO prediction in the opposing-force experiment; the paper's Figure 6),
+with the current NeMO stack (2026-11-15): Mob_Op_Nbody_Moments on the exact-label two-body MLP
+(two_body_mlp32_exact.pt) with the v3 pair model and learned diagonal retrained on residuals relative to it
+(nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt + nbody_diag_v2_pc8c_t32.pt), pair_cutoff = switch_dist = 8.
+2026-11-07..15 it showed the same stack on the Xfine matrix-trained 2b net (two_body_matrix_xfine.pt + the _2bx
+models); before that the v2 pc8 stack (nbody_moments_v2_kinf_rc8_pc8 + nbody_diag_v2_pc8, published 2b net).
 
 The protocol is experiments/accuracy_deep_dive.ipynb verbatim, only the operator is swapped:
   (b) representative configuration: N=300, seed 42, phi=0.10, vertical-split ("opposing") unit
       force; in-plane error vectors e_i = u_MFS - u_NeMO coloured by |e_i,xy|.
   (a,c,d) KDE fields over 10 configurations (N=250, seeds 42..51): predicted velocity magnitude
       (with force arrows), per-particle translational RMSE, and relative RMSE (%).
-Truth is MobMFSTriton Xfine (tol 1e-8).  KDE surfaces: expected value = weighted KDE /
+Truth: the cached exact BatchedMFS Xfine (torch64) solve of each case in TRUTH_DIR if present, else MobMFSTriton Xfine
+(tol 1e-8) on the fly (~8 min per case on the 4060). The cache is made on an H200:
+    python figures/fig5_deep_dive.py --write-cases tmp/deep_dive_cases       # configurations + forces only
+    sbatch slurm/bmfs_truth.sbatch --forcing split --src <cases> --N 250 --seeds 42-51   # and --N 300 --seeds 42
+KDE surfaces: expected value = weighted KDE /
 unweighted KDE x mean weight on a 220x220 grid, masked below the 8th density percentile.
 
-    TORCH_COMPILE_DISABLE=1 python figures/fig5_deep_dive.py            # full run (GPU for MFS truth)
+    TORCH_COMPILE_DISABLE=1 python figures/fig5_deep_dive.py            # full run (GPU for MFS truth unless cached)
     python figures/fig5_deep_dive.py --plot-only                        # re-render from the NPZ
 
-Outputs: figures/fig5_deep_dive.{pdf,png}, the collected data in figures/fig5_deep_dive_data.npz,
+Outputs: figures/fig5_deep_dive.pdf, the collected data in figures/fig5_deep_dive_data.npz,
 and a drop-in copy at figures/accuracy_deep_dive_fields_2x2.pdf (the paper's include name).
 """
 from __future__ import annotations
@@ -37,6 +43,11 @@ os.chdir(ROOT)
 os.environ.setdefault("TORCH_COMPILE_DISABLE", "1")
 
 VOL_FRAC = 0.10
+TRUTH_DIR = ROOT / "tmp" / "nbody_moments_truth_bmfs"  # benchmarks/bmfs_uniform_truth.py --forcing split
+
+
+def case_name(N: int, seed: int) -> str:
+    return f"uniform_N{N}_phi{VOL_FRAC:g}_seed{seed}_split.npz"
 PAPER_FONT_SIZES = {"font.size": 24, "axes.labelsize": 30, "axes.titlesize": 28, "xtick.labelsize": 26,
                     "ytick.labelsize": 26, "legend.fontsize": 24, "figure.titlesize": 32}
 
@@ -59,26 +70,44 @@ def particle_rel_rmse(predicted: np.ndarray, velocity: np.ndarray) -> np.ndarray
 
 def build_models():
     from src.mob_op_nbody_moments import Mob_Op_Nbody_Moments
-    from src.triton_mfs import MobMFSTriton
 
     mob = Mob_Op_Nbody_Moments(shape="sphere", self_nn_path="data/models/self_interaction_model.pt",
-                               two_nn_path="data/models/two_body_combined_model.pt",
-                               nbody_nn_path="data/models/nbody_moments_v2_kinf_rc8_pc8.pt",
+                               two_nn_path="data/models/two_body_mlp32_exact.pt",
+                               nbody_nn_path="data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt",
                                switch_dist=8.0, pair_cutoff=8.0, neighbor_cutoff=8.0, max_neighbors=None,
-                               diag_nn_path="data/models/nbody_diag_v2_pc8.pt", diag_cutoff=8.0)
-    truth = MobMFSTriton(shape="sphere", acc="Xfine", tol=1e-8)
-    return mob, truth
+                               diag_nn_path="data/models/nbody_diag_v2_pc8c_t32.pt", diag_cutoff=8.0)
+    assert (mob.nbody_layout["version"], mob.nbody_layout["bases"]) == ("v3", "linear_tr2"), mob.nbody_layout
+    return mob, None  # MFS truth only built if a case is not cached
 
 
-def run_case(mob, truth, N: int, seed: int):
-    import torch
+def make_case(N: int, seed: int):
     from benchmarks.cluster import uniform_sphere_cluster
 
     centers, _ = uniform_sphere_cluster(volume_fraction=VOL_FRAC, numParticles=N, radius=1.0, seed=seed)
     config = np.concatenate([centers, np.tile([0.0, 0.0, 0.0, 1.0], (N, 1))], axis=1)
     forces = np.concatenate([make_vertical_split(centers), np.zeros((N, 3))], axis=1)
+    return centers, config, forces
+
+
+def cases(args) -> list[tuple[int, int]]:
+    return [(args.rep_particles, args.base_seed)] + [(args.num_particles, args.base_seed + r) for r in range(args.num_configs)]
+
+
+def run_case(mob, truth, N: int, seed: int):
+    import torch
+
+    centers, config, forces = make_case(N, seed)
     t0 = time.time()
-    velocity = truth.apply(config, forces, viscosity=1.0)
+    cached = TRUTH_DIR / case_name(N, seed)
+    if cached.exists():
+        d = np.load(cached)
+        assert np.array_equal(d["config"], config) and np.array_equal(d["forces"], forces), f"{cached}: other case"
+        velocity = d["velocity"]
+    else:
+        if truth[0] is None:
+            from src.triton_mfs import MobMFSTriton
+            truth[0] = MobMFSTriton(shape="sphere", acc="Xfine", tol=1e-8)
+        velocity = truth[0].apply(config, forces, viscosity=1.0)
     t1 = time.time()
     with torch.no_grad():
         predicted = mob.apply(config, forces, 1.0)
@@ -88,6 +117,7 @@ def run_case(mob, truth, N: int, seed: int):
 
 def collect(args) -> dict:
     mob, truth = build_models()
+    truth = [truth]  # built lazily by run_case
     # representative configuration for the error-vector panel (b)
     centers, forces, velocity, predicted, t_mfs, t_op = run_case(mob, truth, args.rep_particles, args.base_seed)
     err = velocity[:, :3] - predicted[:, :3]
@@ -158,6 +188,7 @@ def plot(d: dict, out_stem: Path):
     FIG_WIDTH_IN, FIG_HEIGHT_IN = 6.5, 4.7
     AXIS_LABEL_SIZE, TICK_LABEL_SIZE, CBAR_LABEL_SIZE, CBAR_TICK_SIZE, PANEL_LABEL_SIZE = 9, 7, 9, 7, 10
     NUM_ARROWS = 150
+    ERR_MAGNIFY = 40  # panel (b): error vectors drawn x40 (median |e_xy| = 0.02 in a 21-wide box; auto-scaled they read as dots)
     panel_defs = [("Velocity Magnitude", "cividis", "Velocity magnitude", True),
                   ("RMSE", "plasma", "RMSE", False),
                   ("Relative RMSE (%)", "viridis", "PRMSE (%)", False)]
@@ -186,8 +217,11 @@ def plot(d: dict, out_stem: Path):
         cbar.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.4g}"))
 
     q = axes[3].quiver(d["rep_xy"][:, 0], d["rep_xy"][:, 1], d["rep_err_xy"][:, 0], d["rep_err_xy"][:, 1],
-                       d["rep_err_mag"], angles="xy", scale=None, width=0.007, cmap="inferno")
+                       d["rep_err_mag"], angles="xy", scale_units="xy", scale=1.0 / ERR_MAGNIFY, width=0.006,
+                       headwidth=3.5, headlength=4.5, headaxislength=4.0, cmap="inferno")
     axes[3].scatter(d["rep_xy"][:, 0], d["rep_xy"][:, 1], s=2, c="k", alpha=0.35)
+    axes[3].text(0.03, 0.03, f"arrows ×{ERR_MAGNIFY}", transform=axes[3].transAxes, fontsize=7, ha="left", va="bottom",
+                 bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
     axes[3].set_aspect("equal", "box")
     axes[3].set_xlabel("x", fontsize=AXIS_LABEL_SIZE); axes[3].set_ylabel("y", fontsize=AXIS_LABEL_SIZE)
     axes[3].tick_params(axis="x", labelsize=TICK_LABEL_SIZE); axes[3].tick_params(axis="y", labelsize=TICK_LABEL_SIZE)
@@ -202,9 +236,8 @@ def plot(d: dict, out_stem: Path):
                 fontsize=PANEL_LABEL_SIZE, fontweight="bold")
 
     fig.savefig(out_stem.with_suffix(".pdf"), format="pdf", bbox_inches="tight")
-    fig.savefig(out_stem.with_suffix(".png"), dpi=300, bbox_inches="tight")
     shutil.copy(out_stem.with_suffix(".pdf"), "figures/accuracy_deep_dive_fields_2x2.pdf")
-    print(f"-> {out_stem}.pdf, {out_stem}.png, figures/accuracy_deep_dive_fields_2x2.pdf "
+    print(f"-> {out_stem}.pdf, figures/accuracy_deep_dive_fields_2x2.pdf "
           f"(6.5x4.7 in, include at width=\\columnwidth with no height override)")
 
 
@@ -216,7 +249,16 @@ def main():
     ap.add_argument("--base-seed", type=int, default=42)
     ap.add_argument("--out", type=Path, default=Path("figures/fig5_deep_dive"))
     ap.add_argument("--plot-only", action="store_true", help="re-render the figure from the existing NPZ")
+    ap.add_argument("--write-cases", type=Path, default=None,
+                    help="only write each case's configuration + forces to this directory (input of bmfs_uniform_truth.py)")
     args = ap.parse_args()
+    if args.write_cases:
+        args.write_cases.mkdir(parents=True, exist_ok=True)
+        for N, seed in cases(args):
+            _, config, forces = make_case(N, seed)
+            np.savez(args.write_cases / case_name(N, seed), config=config, forces=forces, phi=VOL_FRAC, N=N, seed=seed)
+        print(f"-> {len(cases(args))} cases in {args.write_cases}")
+        return
     npz = args.out.parent / (args.out.name + "_data.npz")
     if args.plot_only:
         d = dict(np.load(npz))

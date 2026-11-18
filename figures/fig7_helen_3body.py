@@ -6,6 +6,12 @@ moments pair model (nbody_moments_v2_kinf_rc8_pc8c.pt) + learned per-particle di
 (nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt: the v2 bands, linear bases, class-2 TR bases that
 untie the pair block's TR and RT corners; moments_for_nbody.md section 5.4) with the same diagonal.
 Omega here is the base sphere's angular velocity from a force on the apex, i.e. an RT-block quantity.
+Since 2026-11-15 the figure's NeMO is the current stack ("nemo"): the exact-label two-body MLP
+(two_body_mlp32_exact.pt) with the v3 pair model and diagonal retrained on residuals relative to it
+(nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt + nbody_diag_v2_pc8c_t32.pt), plus "2b_t32" = its 2-body-only
+stack. The stack of 2026-11-07..15 (Xfine matrix-trained 2b net + the _2bx models; "nemo" in CSVs written then) is
+"nemo_2bx", with "2bx" its 2-body-only stack; the other operators (all on the published 2b net) stay in the CSV and
+the report.
 
 Three unit spheres at the vertices of an equilateral triangle of side S (center-to-center,
 in radii) in the x-z plane; the apex sphere is forced with F = (0, 0, -6*pi), no torques,
@@ -22,8 +28,8 @@ are evaluated alongside for the old-vs-new comparison.
 
 Outputs: figures/fig7_helen_3body.pdf, all values in figures/fig7_helen_3body.csv,
 and a drop-in copy at the paper's include name figures/helens_3body_comparison_nbody.pdf
-(layout matches the published figure: 2x2 panels, Helen's Method / Stokesian Dynamics / NeMO,
-the last being the published v3 stack; every other operator is in the CSV and the report only).
+(2x2 panels, Wilson (2013) / Stokesian Dynamics / NeMO, the last being the current stack ("nemo"; "v3diag"
+until 2026-11-07, the 2bx stack until 2026-11-15); every other operator is in the CSV and the report only).
 """
 from __future__ import annotations
 
@@ -52,10 +58,20 @@ DIAG_PATH = "data/models/nbody_diag_v2_pc8c.pt"
 # v3 pair model (nbody_moments.py v3 layout: the v2 unit bands, linear bases, class-2 TR bases so that the pair
 # block's TR and RT corners are no longer tied; 93 coefficients). Same selection and diagonal model.
 V3_PATH = "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c.pt"   # v2 bands, linear bases, split TR/RT (nbody_v3_report.md)
-OPS = ["2b", "b1_paper", "moments", "diag", "v3", "v3diag"]
+# the stack of 2026-11-07..15: Xfine matrix-trained 2b net + the v3 pair/diag retrained on residuals relative to it
+TWO_BODY_2BX = "data/models/two_body_matrix_xfine.pt"
+NEMO_2BX_PAIR = "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_2bx.pt"
+NEMO_2BX_DIAG = "data/models/nbody_diag_v2_pc8c_2bx.pt"
+# the current stack (2026-11-15): the exact-label 2b MLP + the v3 pair/diag retrained on residuals relative to it
+TWO_BODY_T32 = "data/models/two_body_mlp32_exact.pt"
+NEMO_PAIR = "data/models/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.pt"
+NEMO_DIAG = "data/models/nbody_diag_v2_pc8c_t32.pt"
+OPS = ["2b", "b1_paper", "moments", "diag", "v3", "v3diag", "2bx", "nemo_2bx", "2b_t32", "nemo"]
 OP_LABELS = {"2b": "2-body only", "b1_paper": "n-body b1 (published figure)",
              "moments": "moments pc8c", "diag": "moments pc8c + diag (NeMO v2)",
-             "v3": "moments v3 (split TR/RT)", "v3diag": "moments v3 + diag (NeMO v3)"}
+             "v3": "moments v3 (split TR/RT)", "v3diag": "moments v3 + diag (NeMO v3)",
+             "2bx": "2-body only, Xfine 2b net", "nemo_2bx": "NeMO (v3 + diag on Xfine 2b), 2026-11-07..15",
+             "2b_t32": "2-body only, exact-label 2b MLP", "nemo": "NeMO (v3 + diag on the exact-label 2b MLP)"}
 
 # Hard-coded reference tables of the published figure (benchmarks/helens_3body.py in the
 # paper checkout): Wilson (2013) "Current" method and Stokesian Dynamics (Townsend 2017).
@@ -126,7 +142,13 @@ def build_ops(moments_path: str = MOMENTS_PATH, diag_path: str = DIAG_PATH, v3_p
             "moments": Mob_Op_Nbody_Moments(**mom),
             "diag": Mob_Op_Nbody_Moments(**mom, diag_nn_path=diag_path, diag_cutoff=8.0),
             "v3": Mob_Op_Nbody_Moments(**v3),
-            "v3diag": Mob_Op_Nbody_Moments(**v3, diag_nn_path=diag_path, diag_cutoff=8.0)}
+            "v3diag": Mob_Op_Nbody_Moments(**v3, diag_nn_path=diag_path, diag_cutoff=8.0),
+            "2bx": NNMob(**dict(common, two_nn_path=TWO_BODY_2BX)),
+            "nemo_2bx": Mob_Op_Nbody_Moments(**dict(common, two_nn_path=TWO_BODY_2BX), nbody_nn_path=NEMO_2BX_PAIR,
+                                             **sel, diag_nn_path=NEMO_2BX_DIAG, diag_cutoff=8.0),
+            "2b_t32": NNMob(**dict(common, two_nn_path=TWO_BODY_T32)),
+            "nemo": Mob_Op_Nbody_Moments(**dict(common, two_nn_path=TWO_BODY_T32), nbody_nn_path=NEMO_PAIR, **sel,
+                                         diag_nn_path=NEMO_DIAG, diag_cutoff=8.0)}
 
 
 def evaluate(moments_path: str = MOMENTS_PATH, diag_path: str = DIAG_PATH, v3_path: str = V3_PATH) -> pd.DataFrame:
@@ -189,11 +211,23 @@ def report(df: pd.DataFrame) -> None:
               f"{dev[:, keep].mean():12.4f}{dev[:, keep].max():11.4f}")
 
     # the published figure's summary stat: wins vs Stokesian Dynamics, referenced to Wilson
-    for key in ("b1_paper", "diag", "v3diag"):
+    for key in ("b1_paper", "diag", "v3diag", "nemo_2bx", "nemo"):
         wins = sum(abs(df[f"{m}_{key}"] - df[f"{m}_wilson"]).lt(
             abs(df[f"{m}_sd"] - df[f"{m}_wilson"])).sum() for m in METRICS)
         print(f"\n{OP_LABELS[key]}: closer to Wilson than Stokesian Dynamics in "
               f"{wins}/{4 * len(S_VALUES)} (S, metric) cells")
+
+
+# Paper figure styling, shared with Figures 3/5/10: sans font, the exact reference as open
+# black markers (it is six tabulated spacings, not a curve), the operators as lines.
+PANEL_LABELS = {"U1": r"$U_1$: forced sphere, along $\mathbf{F}$",
+                "U2": r"$U_2$: free spheres, along $\mathbf{F}$",
+                "U3": r"$U_3$: free spheres, transverse to $\mathbf{F}$",
+                "Omega": r"$\Omega$: free spheres, angular velocity"}
+PLOT_SERIES = [("wilson", "Wilson (2013)", "black",
+                dict(ls="none", marker="o", mfc="white", mec="black", mew=1.4, ms=7.5, zorder=5)),
+               ("sd", "Stokesian Dynamics", "#c98500", dict(ls="-.", marker="^", ms=6, lw=1.8, zorder=3)),
+               ("nemo", "NeMO", "#C44E52", dict(ls="-", marker="o", ms=6, lw=2.2, zorder=4))]
 
 
 def plot(df: pd.DataFrame, out_stem: Path) -> None:
@@ -201,21 +235,28 @@ def plot(df: pd.DataFrame, out_stem: Path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    plt.rcParams.update({"font.family": "serif",
-                         "font.serif": ["STIXGeneral", "DejaVu Serif"],
-                         "mathtext.fontset": "stix",
-                         "pdf.fonttype": 42, "ps.fonttype": 42})
-    series = [("wilson", "Helen's Method"), ("sd", "Stokesian Dynamics"), ("v3diag", "NeMO")]
-    fig, axes = plt.subplots(2, 2, figsize=(10, 8), sharex=True)
-    for m, ax in zip(METRICS, axes.flat):
-        for key, label in series:
-            ax.plot(df["S"], df[f"{m}_{key}"], marker="o", label=label)
-        ax.set_title(METRIC_LABELS[m])
-        ax.set_xlabel(r"$S$")
-        ax.set_ylabel(METRIC_LABELS[m])
+    plt.rcParams.update({"pdf.fonttype": 42, "ps.fonttype": 42})
+    fig, axes = plt.subplots(2, 2, figsize=(7.6, 5.6))
+    for i, (m, ax) in enumerate(zip(METRICS, axes.flat)):
+        for key, label, color, style in PLOT_SERIES:
+            ax.plot(df["S"], df[f"{m}_{key}"], color=color, label=label, **style)
+        ax.set_ylabel(PANEL_LABELS[m], fontsize=10)
+        # panel letter in the empty corner of each panel (b/d fall from the top-left, so top-right there)
+        px = 0.97 if m in ("U2", "Omega") else 0.02
+        ax.text(px, 0.97, f"({'abcd'[i]})", transform=ax.transAxes, fontsize=11, fontweight="bold",
+                ha="right" if px > 0.5 else "left", va="top")
+        ax.set_xticks([2, 3, 4, 5, 6])
+        ax.tick_params(labelsize=9)
+        ax.grid(True, color="#e3e3e3", lw=0.8)
+        ax.set_axisbelow(True)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        if i >= 2:
+            ax.set_xlabel(r"Center-to-center distance $S$ (sphere radii)", fontsize=10)
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=len(series))
-    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    fig.legend(handles, labels, loc="upper center", ncol=len(PLOT_SERIES), frameon=False, fontsize=10,
+               bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
     for stem in (out_stem, Path("figures/helens_3body_comparison_nbody")):  # paper include name
         fig.savefig(stem.with_suffix(".pdf"))
     print(f"-> {out_stem}.pdf + figures/helens_3body_comparison_nbody.pdf")

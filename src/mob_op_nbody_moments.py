@@ -77,10 +77,12 @@ class Mob_Op_Nbody_Moments(Mob_Op_Nbody):
 		self.diag_nn = self._load_diag_model(diag_nn_path) if diag_nn_path else None
 		if self.diag_nn is not None:
 			# The diagonal labels subtract the two-body self correction K_s of every pair with
-			# d <= the training cache's pair_cutoff, while the operator adds K_s for every pair
-			# with d <= switch_dist.  Both ranges must equal the corrected-pair range, or K_s is
-			# double-counted / missed in the shell between them (the published pc8 sidecar pins 8).
-			assert self.pair_cutoff == float(switch_dist), "diag correction needs pair_cutoff == switch_dist"
+			# d <= the training cache's pair_cutoff (8 = the diag sidecar's diag_cutoff), while the
+			# operator adds K_s for every pair with d <= switch_dist.  The two must coincide, or K_s is
+			# double-counted / missed in the shell between them.  pair_cutoff only gates the
+			# off-diagonal pair correction, so pair_cutoff < switch_dist (the pc6 variant, as in
+			# gpu_nbody_moments) leaves this bookkeeping unchanged.
+			assert float(switch_dist) == self.diag_cutoff, "diag correction needs switch_dist == diag_cutoff"
 
 	def _load_nbody_model(self, model_path: str, mean_dist_s: float):
 		if model_path.endswith(".pt"):
