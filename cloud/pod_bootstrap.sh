@@ -39,7 +39,7 @@ hdr = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
        "User-Agent": "nemo-pod-watchdog/1.0"}
 gql = "https://api.runpod.io/graphql"
 for method, url, body in (
-        ("DELETE", f"https://rest.runpod.io/v1/pods/{pod}", None),
+        ("DELETE", f"https://api.runpod.io/v2/pods/{pod}", None),
         ("POST", gql, {"query": 'mutation { podTerminate(input: {podId: "%s"}) }' % pod}),
         ("POST", gql, {"query": 'mutation { podStop(input: {podId: "%s"}) { id } }' % pod})):
     data = None if body is None else json.dumps(body).encode()

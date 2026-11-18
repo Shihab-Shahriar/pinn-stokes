@@ -45,12 +45,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 CLOUD = REPO / "cloud"
 IMAGE = "sskhan39/nemo:2.0"
-REST = "https://rest.runpod.io/v1"
+# REST API v2 (v1, rest.runpod.io, was retired on 2026-11-15).
+REST = "https://api.runpod.io/v2"
 GQL = "https://api.runpod.io/graphql"
 SSH_KEY = Path.home() / ".ssh" / "id_ed25519"
 # The image wants a driver for CUDA >= 12.8 (NVIDIA_REQUIRE_CUDA); older hosts
 # would fail to start the container after pulling 17 GB.
-CUDA_VERSIONS = ["12.8", "12.9", "13.0"]
+MIN_CUDA = "12.8"
 TTL_MARGIN_MIN = 10
 USER_AGENT = "nemo-runpod-bench/1.0"
 # The pod runs HEAD: tracked edits here would silently not be measured.
@@ -162,15 +163,22 @@ def gpu_offer(gpu):
 
 
 def list_pods():
-    status, pods = http("GET", f"{REST}/pods")
-    assert status == 200, f"GET /pods {status}: {pods}"
-    return pods
+    pods, cursor = [], None
+    for _ in range(50):                              # paginated; 50 pages is far beyond any real account
+        status, out = http("GET", f"{REST}/pods" + (f"?cursor={cursor}" if cursor else ""))
+        assert status == 200 and isinstance(out, dict) and "pods" in out, f"GET /pods {status}: {out}"
+        pods += out["pods"]
+        page = out.get("pagination") or {}
+        cursor = page.get("nextCursor")
+        if not (page.get("hasNextPage") and cursor):
+            break
+    return [p for p in pods if p.get("status") != "TERMINATED"]
 
 
 def get_pod(pod_id):
     """The pod, or None once it is gone (terminated pods 404)."""
     status, pod = http("GET", f"{REST}/pods/{pod_id}")
-    if status == 404 or (status == 200 and pod and pod.get("desiredStatus") == "TERMINATED"):
+    if status == 404 or (status == 200 and pod and pod.get("status") == "TERMINATED"):
         return None
     assert status == 200, f"GET /pods/{pod_id} {status}: {pod}"
     return pod
@@ -205,14 +213,14 @@ class RunPodBackend:
     def payload(self, cloud, env):
         return dict(
             name=f"nemo-bench-{self.args.job}-{dt.datetime.now(dt.timezone.utc):%Y%m%d-%H%M%S}",
-            imageName=IMAGE, gpuTypeIds=[self.args.gpu], gpuCount=1,
-            cloudType=cloud, interruptible=False, supportPublicIp=True,
-            allowedCudaVersions=CUDA_VERSIONS, minVCPUPerGPU=4, minRAMPerGPU=16,
-            # volumeInGb 0: no pod volume, so nothing bills after termination,
-            # and nothing is mounted over the image's /workspace (the API's
-            # default is a 20 GB volume there).
-            containerDiskInGb=30, volumeInGb=0, ports=["22/tcp"],
-            env=env, dockerStartCmd=["bash", "-c", START_CMD])
+            image=IMAGE, cloud=cloud,
+            gpu=dict(id=self.args.gpu, count=1, minCudaVersion=MIN_CUDA,
+                     minVcpuCountPerGpu=4, minRamPerGpu=16),
+            # No `mounts`: no pod volume, so nothing bills after termination and
+            # nothing is mounted over the image's /workspace. No `queue`: a
+            # capacity failure is an error, never a pod that deploys later.
+            disk=30, ports=["22/tcp"],
+            env=env, cmd=["bash", "-c", START_CMD])
 
     def create(self, payload):
         self.created = time.time()
@@ -220,7 +228,11 @@ class RunPodBackend:
             status, pod = http("POST", f"{REST}/pods", payload, timeout=120)
         except Exception as e:
             status, pod = None, repr(e)
-        if not (isinstance(pod, dict) and pod.get("id")):
+        if status == 202 and isinstance(pod, dict) and pod.get("id"):
+            # queued for capacity (should not happen without `queue`): never leave it to deploy later
+            cs, cout = http("DELETE", f"{REST}/queued-pods/{pod['id']}")
+            raise RuntimeError(f"pod was queued instead of created; cancelled the queued pod ({cs} {cout})")
+        if not (status == 201 and isinstance(pod, dict) and pod.get("id")):
             # The request may have failed after RunPod made the pod (a timeout on
             # the response): adopt it by its unique name so teardown finds it.
             time.sleep(10)
@@ -229,7 +241,7 @@ class RunPodBackend:
                 self.pod_id = mine[0]["id"]
             raise RuntimeError(f"pod creation failed ({status}): {pod}")
         self.pod_id = pod["id"]
-        self.cost_per_hr = float(pod.get("costPerHr") or 0.0)
+        self.cost_per_hr = float(pod.get("cost") or 0.0)
         return pod
 
     def endpoint(self):
@@ -240,9 +252,15 @@ class RunPodBackend:
             return None, None, {}
         if pod is None:
             raise RuntimeError(f"pod {self.pod_id} vanished")
-        port = (pod.get("portMappings") or {}).get("22")
-        ip = pod.get("publicIp")
-        return (ip, port, pod) if ip and port else (None, None, pod)
+        direct = (pod.get("ssh") or {}).get("direct") or {}
+        ip, port = direct.get("host"), direct.get("port")
+        if not (ip and port):                         # fall back to the live port map
+            for m in ((pod.get("runtime") or {}).get("ports") or []):
+                if m.get("private") == 22 and m.get("ip") and m.get("public"):
+                    ip, port = m["ip"], m["public"]
+        if pod.get("status") == "ERROR":
+            raise RuntimeError(f"pod {self.pod_id} is in ERROR")
+        return (ip, port, pod) if ip and port and pod.get("status") == "RUNNING" else (None, None, pod)
 
     def gone(self):
         return get_pod(self.pod_id) is None
@@ -380,7 +398,7 @@ def preflight(args, job, backend):
     pods = list_pods()
     if pods and not args.allow_concurrent:
         for p in pods:
-            log(f"  existing pod {p['id']} {p.get('name')} {p.get('desiredStatus')} ${p.get('costPerHr')}/hr")
+            log(f"  existing pod {p['id']} {p.get('name')} {p.get('status')} ${p.get('cost')}/hr")
         sys.exit("pods already exist on this account (terminate them, or --allow-concurrent)")
     return sha, tarball, cloud
 
@@ -445,7 +463,7 @@ def cmd_run(args):
         else:
             pod = backend.create(backend.payload(cloud, env))
             log(f"pod {backend.pod_id} created, ${backend.cost_per_hr}/hr, "
-                f"machine {(pod.get('machine') or {}).get('gpuDisplayName', '?')}")
+                f"{(pod.get('gpu') or {}).get('id', '?')}, dc {pod.get('dataCenterId')}, cuda {pod.get('cudaVersion')}")
             if backend.cost_per_hr > args.max_price:
                 raise RuntimeError(f"pod bills ${backend.cost_per_hr}/hr > --max-price")
         remote = wait_for_ssh(backend, args)
@@ -472,7 +490,7 @@ def wait_for_ssh(backend, args):
     last = None
     while time.time() < deadline:
         host, port, pod = backend.endpoint()
-        state = (pod.get("desiredStatus"), pod.get("lastStatusChange"), host, port)
+        state = (pod.get("status"), pod.get("dataCenterId"), host, port)
         if state != last:
             log(f"status {state[0]}  {state[1] or ''}  ssh {host}:{port}")
             last = state
@@ -615,8 +633,8 @@ def cmd_list(args):
     print(f"balance ${me['clientBalance']:.2f}, current spend ${me['currentSpendPerHr']:.3f}/hr")
     pods = list_pods()
     for p in pods:
-        print(f"{p['id']}  {p.get('name')}  {p.get('desiredStatus')}  ${p.get('costPerHr')}/hr  "
-              f"{p.get('image')}  {p.get('lastStatusChange')}")
+        print(f"{p['id']}  {p.get('name')}  {p.get('status')}  ${p.get('cost')}/hr  "
+              f"{p.get('image')}  {p.get('createdAt')}")
     print(f"{len(pods)} pod(s)")
 
 
