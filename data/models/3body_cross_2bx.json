@@ -1,0 +1,408 @@
+{
+ "model": "data/models/3body_cross_2bx.pt",
+ "source": "experiments/train_3body_cross.py",
+ "data": "data/3b_cross",
+ "n_unique_rows": 20000,
+ "n_train": 16000,
+ "n_val": 4000,
+ "split": "80/20 over unique rows; val includes the rows the shipped 3body_cross.pt never trained on; rng seed 41",
+ "two_body": "data/models/two_body_matrix_xfine.pt",
+ "two_body_md5": "47c0ce280ea7a5cc6109c52b31206fbf",
+ "median_2b": 5.01,
+ "labels": "Y_MFS(three spheres, fine) - two_body_velocity(+s_vec = source - target, median 5.01); force on s only",
+ "truth_resolution": "fine (234 boundary nodes / sphere), GS tol 1e-7",
+ "ranges": {
+  "dist_s": [
+   2.0406501138575144,
+   7.999991503060127
+  ],
+  "dist_k": [
+   2.0405956262509326,
+   7.999302267124045
+  ],
+  "dist_sk": [
+   2.0202357532754847,
+   15.593668868235298
+  ]
+ },
+ "triplet_cutoff_covered": 7.999302267124045,
+ "features": [
+  "x_s",
+  "y_s",
+  "z_s",
+  "x_k",
+  "y_k",
+  "z_k",
+  "dist_s",
+  "dist_s_sq",
+  "dist_s_sqsq",
+  "min_dist_s",
+  "dist_k",
+  "dist_k_sq",
+  "dist_k_sqsq",
+  "min_dist_k",
+  "dist_sk",
+  "dist_sk_sq",
+  "dist_sk_sqsq"
+ ],
+ "mean_dist": [
+  4.724224262198524,
+  4.701194833185605,
+  6.676046130020521
+ ],
+ "block": "TT: I, ee, ff, sym(e,f); RT = TR: [e]x, [f]x; RR: I, ee, ff, sym(e,f); e = (t-s)/|t-s|, f = (t-k)/|t-k|",
+ "recipe": {
+  "epochs": 700,
+  "batch": 256,
+  "lr": 0.001,
+  "optimizer": "Adam",
+  "schedule": "CosineAnnealingLR(T_max=epochs)",
+  "loss": "MSE on residual velocity",
+  "seed": 411,
+  "device": "cuda"
+ },
+ "train_history": [
+  [
+   0,
+   13.31670240192644
+  ],
+  [
+   25,
+   0.0016175457642548868
+  ],
+  [
+   50,
+   0.003200510162822602
+  ],
+  [
+   75,
+   0.000762348226647103
+  ],
+  [
+   100,
+   5.70413601728374e-05
+  ],
+  [
+   125,
+   8.276982313667935e-05
+  ],
+  [
+   150,
+   5.017589483618541e-05
+  ],
+  [
+   175,
+   2.4578862379595165e-05
+  ],
+  [
+   200,
+   5.650903169167108e-05
+  ],
+  [
+   225,
+   1.4643325313602784e-05
+  ],
+  [
+   250,
+   9.832303781407856e-05
+  ],
+  [
+   275,
+   2.8207294220802367e-05
+  ],
+  [
+   300,
+   1.4488079599569545e-05
+  ],
+  [
+   325,
+   1.9307009522655732e-05
+  ],
+  [
+   350,
+   1.5386878460283755e-05
+  ],
+  [
+   375,
+   2.3422414459116312e-05
+  ],
+  [
+   400,
+   1.0139804764490222e-05
+  ],
+  [
+   425,
+   9.067505310843942e-06
+  ],
+  [
+   450,
+   9.233747182553352e-06
+  ],
+  [
+   475,
+   6.899866027578678e-06
+  ],
+  [
+   500,
+   5.843400994044421e-06
+  ],
+  [
+   525,
+   5.154059082205124e-06
+  ],
+  [
+   550,
+   4.655383357262068e-06
+  ],
+  [
+   575,
+   4.191409978433981e-06
+  ],
+  [
+   600,
+   3.772290516544965e-06
+  ],
+  [
+   625,
+   3.4503054812082537e-06
+  ],
+  [
+   650,
+   3.2614445807842955e-06
+  ],
+  [
+   675,
+   3.173529920229245e-06
+  ],
+  [
+   699,
+   3.115935352261365e-06
+  ]
+ ],
+ "validation": [
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "published 2b only",
+   "rmse": 0.0025607300904211686,
+   "rel_l2_lin_pct": 1.9821956577876638,
+   "rel_l2_ang_pct": 5.01008291928761,
+   "rmse_over_mean_abs_pct": [
+    2.382,
+    2.612,
+    2.564,
+    7.485,
+    7.764,
+    8.187
+   ]
+  },
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "Xfine 2b only",
+   "rmse": 0.0025682727106139283,
+   "rel_l2_lin_pct": 1.9841872990777125,
+   "rel_l2_ang_pct": 5.0621286632941915,
+   "rmse_over_mean_abs_pct": [
+    2.388,
+    2.615,
+    2.564,
+    7.543,
+    7.902,
+    8.237
+   ]
+  },
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "old 3b, notebook convention (-s_vec 2b, full block)",
+   "rmse": 0.0019579237057612124,
+   "rel_l2_lin_pct": 1.50445423206642,
+   "rel_l2_ang_pct": 3.937147283680403,
+   "rmse_over_mean_abs_pct": [
+    1.81,
+    2.062,
+    1.86,
+    6.03,
+    6.073,
+    6.325
+   ]
+  },
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "old 3b, operator convention (+s_vec 2b, full block)",
+   "rmse": 0.06285951297096146,
+   "rel_l2_lin_pct": 38.48239989358568,
+   "rel_l2_ang_pct": 192.2264075159892,
+   "rmse_over_mean_abs_pct": [
+    48.395,
+    48.598,
+    49.81,
+    303.32,
+    300.747,
+    296.3
+   ]
+  },
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "old 3b as M_3b_sw8 uses it (+s_vec 2b, TT only)",
+   "rmse": 0.002163005784602914,
+   "rel_l2_lin_pct": 1.5846766889309722,
+   "rel_l2_ang_pct": 5.01008291928761,
+   "rmse_over_mean_abs_pct": [
+    1.907,
+    2.098,
+    2.038,
+    7.485,
+    7.764,
+    8.187
+   ]
+  },
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "new 3b on Xfine 2b, full block",
+   "rmse": 0.0018068354510491112,
+   "rel_l2_lin_pct": 1.3732726599693479,
+   "rel_l2_ang_pct": 3.7718147283131005,
+   "rmse_over_mean_abs_pct": [
+    1.778,
+    1.748,
+    1.711,
+    5.844,
+    5.913,
+    5.907
+   ]
+  },
+  {
+   "set": "val (new split)",
+   "n": 4000,
+   "model": "new 3b on Xfine 2b, TT only (as M_3b_sw8_2bx)",
+   "rmse": 0.0020540958490498705,
+   "rel_l2_lin_pct": 1.4639940857391505,
+   "rel_l2_ang_pct": 5.0621286632941915,
+   "rmse_over_mean_abs_pct": [
+    1.875,
+    1.825,
+    1.884,
+    7.543,
+    7.902,
+    8.237
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "published 2b only",
+   "rmse": 0.0026867133812125497,
+   "rel_l2_lin_pct": 2.039795113285235,
+   "rel_l2_ang_pct": 5.431304684276406,
+   "rmse_over_mean_abs_pct": [
+    2.5,
+    2.521,
+    2.796,
+    7.608,
+    8.258,
+    9.366
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "Xfine 2b only",
+   "rmse": 0.0026959498569367616,
+   "rel_l2_lin_pct": 2.0441400059876207,
+   "rel_l2_ang_pct": 5.475521347273987,
+   "rmse_over_mean_abs_pct": [
+    2.503,
+    2.539,
+    2.791,
+    7.645,
+    8.392,
+    9.404
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "old 3b, notebook convention (-s_vec 2b, full block)",
+   "rmse": 0.0020132857213396387,
+   "rel_l2_lin_pct": 1.49882735963677,
+   "rel_l2_ang_pct": 4.343172314664298,
+   "rmse_over_mean_abs_pct": [
+    1.886,
+    1.855,
+    2.006,
+    6.403,
+    6.744,
+    7.106
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "old 3b, operator convention (+s_vec 2b, full block)",
+   "rmse": 0.06270836257307555,
+   "rel_l2_lin_pct": 38.43176825613127,
+   "rel_l2_ang_pct": 190.4315653592706,
+   "rmse_over_mean_abs_pct": [
+    50.67,
+    45.842,
+    50.898,
+    291.931,
+    295.703,
+    301.624
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "old 3b as M_3b_sw8 uses it (+s_vec 2b, TT only)",
+   "rmse": 0.0021995158131392924,
+   "rel_l2_lin_pct": 1.5518332280632876,
+   "rel_l2_ang_pct": 5.431304684276406,
+   "rmse_over_mean_abs_pct": [
+    1.938,
+    1.941,
+    2.071,
+    7.608,
+    8.258,
+    9.366
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "new 3b on Xfine 2b, full block",
+   "rmse": 0.0018764654817728656,
+   "rel_l2_lin_pct": 1.3803191312057652,
+   "rel_l2_ang_pct": 4.1915415824158595,
+   "rmse_over_mean_abs_pct": [
+    1.842,
+    1.691,
+    1.761,
+    6.252,
+    6.377,
+    6.913
+   ]
+  },
+  {
+   "set": "val, unseen by old model",
+   "n": 824,
+   "model": "new 3b on Xfine 2b, TT only (as M_3b_sw8_2bx)",
+   "rmse": 0.0021011529041090426,
+   "rel_l2_lin_pct": 1.4414905865412753,
+   "rel_l2_ang_pct": 5.475521347273987,
+   "rmse_over_mean_abs_pct": [
+    1.934,
+    1.81,
+    1.78,
+    7.645,
+    8.392,
+    9.404
+   ]
+  }
+ ]
+}

@@ -27,8 +27,10 @@ nemo-ctx.tar.gz
 data/multibody_v2/
 data/multibody_v2_extra_chain/
 data/multibody_v2_cache*/
+data/2b_matrix/
 experiments/runs/
 experiments/runs_v2/
+experiments/runs_2b/
 data/paper_accuracy_v2/
 # widebvh, the vendored far-field treecode: build trees are per machine, and its
 # CMakeLists.txt files (and cuBQL's 3rdParty.txt) must not fall under *.txt above

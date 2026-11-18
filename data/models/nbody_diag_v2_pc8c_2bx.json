@@ -1,0 +1,17 @@
+{
+ "name": "nbody_diag_v2_pc8c_2bx",
+ "model": "diag_moments",
+ "features": "diag_moments",
+ "pair_cutoff": 8.0,
+ "diag_cutoff": 8.0,
+ "nb": 8,
+ "band_lo": 2.0,
+ "band_hi": 8.0,
+ "cache": "data/multibody_v2_cache_pc8c_2bx",
+ "run": "experiments/runs_v2/diag_pc8c_2bx",
+ "capture": 54.88086145962055,
+ "vel_capture_lin": 54.17799262134479,
+ "vel_capture_ang": 55.95733696372426,
+ "inv_norm": false,
+ "created": "2026-11-07 21:41:55"
+}

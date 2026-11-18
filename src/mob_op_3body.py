@@ -49,6 +49,25 @@ def triplet_basis(r12, r13):          # r12 = x2–x1 , r13 = x3–x1
     }
     return B
 
+def triplet_block(r12, r13, coeff):
+    """The block the triplet net is trained with (experiments/train_3body_cross.py, 3body-latest.ipynb):
+    TR tied to RT. Used by NNMob3B(full_block=True)."""
+    B = triplet_basis(r12, r13)
+
+    TT = (coeff[:,0,None,None]*B['I']  + coeff[:,1,None,None]*B['ee']
+        + coeff[:,2,None,None]*B['ff'] + coeff[:,3,None,None]*B['ef'])
+    RT = (coeff[:,4,None,None]*B['Xe'] + coeff[:,5,None,None]*B['Xf'])
+    RR = (coeff[:,6,None,None]*B['I']  + coeff[:,7,None,None]*B['ee']
+        + coeff[:,8,None,None]*B['ff'] + coeff[:,9,None,None]*B['ef'])
+
+    K   = torch.zeros(len(r12),6,6, dtype=coeff.dtype, device=r12.device)
+    K[:,:3,:3] = TT
+    K[:,3:,:3] = RT
+    K[:,:3,3:] = RT           # TR = RT, as in training
+    K[:,3:,3:] = RR
+    return K
+
+
 def triplet_block_corrected(r12, r13, coeff):
     B = triplet_basis(r12, r13)
 
@@ -84,8 +103,16 @@ class NNMob3B(TwoBodyNNMob):
         rpy_only: bool = False,
         switch_dist: float = 6.0,
         triplet_cutoff: float = 6.0,
+        full_block: bool = False,
     ) -> None:
+        """full_block=False (default, the published op): only the TT block of each triplet correction is used
+        (TR zeroed, angular output zeroed) -- the workaround for 3body_cross.pt, whose labels carry a flipped-RT/TR
+        two-body term (-s_vec). full_block=True applies the block exactly as trained (TR = RT, angular kept); only
+        meaningful for a model trained on +s_vec residuals (3body_cross_2bx.pt)."""
         assert shape=="sphere", "Only sphere shape currently supported for 3B"
+        # the triplet labels are residuals over the 2b NN, so every corrected (t, s) pair must have the NN base
+        assert triplet_cutoff <= switch_dist, (triplet_cutoff, switch_dist)
+        self.full_block = bool(full_block)
         super().__init__(
             shape=shape,
             self_nn_path=self_nn_path,
@@ -102,6 +129,9 @@ class NNMob3B(TwoBodyNNMob):
         self.mean_dist_s = 4.724224262198524
         self.mean_dist_k = 4.701194833185605
         self.mean_dist_sk = 6.676046130020521
+        for name in ("mean_dist_s", "mean_dist_k", "mean_dist_sk"):  # models that carry their constants must agree
+            if hasattr(self.three_nn, name):
+                assert abs(float(getattr(self.three_nn, name)) - getattr(self, name)) < 1e-9, name
 
 
     def _build_triplet_features(
@@ -206,10 +236,14 @@ class NNMob3B(TwoBodyNNMob):
                 coeffs = self.three_nn(X[:, 6:])
                 r12 = X[:, 0:3]
                 r13 = X[:, 3:6]
-                pred_v = velocity_triplet_corrected(r12, r13, coeffs, Fs).cpu().numpy()
+                if self.full_block:
+                    pred_v = torch.einsum('bij,bj->bi', triplet_block(r12, r13, coeffs), Fs).cpu().numpy()
+                else:
+                    pred_v = velocity_triplet_corrected(r12, r13, coeffs, Fs).cpu().numpy()
 
             velocities[t] = pred_v.sum(axis=0)
-            velocities[t, 3:] = 0.0 #angular prediction bad for 3b_cross
+            if not self.full_block:
+                velocities[t, 3:] = 0.0 #angular prediction bad for 3b_cross
 
             #print("3b terms for ", t, ":", len(triplet_features), len(neighbours))
 

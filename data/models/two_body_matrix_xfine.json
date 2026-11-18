@@ -1,0 +1,29 @@
+{
+ "data": "data/2b_matrix/Xfine_seed0",
+ "loss": "abs",
+ "rel_weight": 0.1,
+ "epochs": 400,
+ "batch": 256,
+ "lr": 0.003,
+ "seed": 1,
+ "d_max_train": Infinity,
+ "name": "m2b_xfine_abs_s1",
+ "eval": null,
+ "eval_data": [
+  "data/2b_matrix/Xfine_seed0",
+  "data/2b_matrix/fine_seed0"
+ ],
+ "publish_name": null,
+ "device": "cpu",
+ "median_2b": 5.01,
+ "n_train": 43200,
+ "n_val": 4800,
+ "source_run": "experiments/runs_2b/m2b_xfine_abs_s1",
+ "labels": "full 6x6 blocks K_s = M11 - M0, K_t = M12 of isolated pairs, BatchedMFS Xfine torch64",
+ "features": "[d, (d-5.01)^2, (d-5.01)^4, d-2] (operator constant)",
+ "d_range": [
+  2.02,
+  8.5
+ ],
+ "report": "artifacts/two_body_matrix_report.md"
+}
