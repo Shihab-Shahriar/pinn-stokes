@@ -36,6 +36,6 @@
   "nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32",
   "nbody_diag_v2_pc8c_t32"
  ],
- "source": "paper checkout tmps/two_body_series/train_tiny_nets.py 32 (tiny_32.npz), exact functions exact_two_sphere.py",
+ "source": "experiments/train_2b_mlp.py --hidden 32 (4 threads; reproduces these weights bit for bit). Originally trained by the paper checkout's tmps/two_body_series/train_tiny_nets.py 32 (tiny_32.npz).",
  "created": "2026-11-15 00:29:48"
 }
