@@ -220,6 +220,27 @@ def run_left(args) -> None:
                 print(f"  ft/{mode:<7}/{proto:<9} batch={batch:>8,} -> "
                       f"{t/1e6:8.2f} M samples/s", flush=True)
 
+    # The current two-body MLP (4 -> 32 -> 32 -> 10, cross block from the first five
+    # outputs), matched protocol only: "mlp32" through tcnn's FullyFusedMLP like "ft",
+    # "mlp32_torch" as fp32 nn.Linear layers.
+    print("\n########## panel (a): current two-body MLP (4-32-32-10) ##########", flush=True)
+    for kern, backend in (("mlp32", "tcnn"), ("mlp32_torch", "torch")):
+        base = nn_bench.ScNetwork(nn_bench.input_dim, n_neurons=32, n_hidden_layers=2,
+                                  n_out=10, backend=backend).to(dev)
+        for mode, model in (("eager", base), ("compile", torch.compile(base, fullgraph=False))):
+            for batch in batches:
+                torch.cuda.reset_peak_memory_stats()
+                t = nn_bench.measure_throughput(model, dev, batch, n_warmup=args.warmup,
+                                                n_iter=args.iters) * 1e6
+                rows.append(dict(
+                    kernel=kern, batch=batch, mode=mode, protocol="matched",
+                    n_warmup=args.warmup, n_iter=args.iters,
+                    throughput_per_sec=t, dtype="float32",
+                    matmul_precision=torch.get_float32_matmul_precision(),
+                    peak_vram_gb=torch.cuda.max_memory_allocated() / 1024**3,
+                    gpu=gpu, torch_version=tver, git_sha=sha))
+                print(f"  {kern}/{mode:<7} batch={batch:>8,} -> {t/1e6:8.2f} M samples/s", flush=True)
+
     write_rows(PAIR_CSV, PAIR_FIELDS, rows,
                lambda r: (str(r["kernel"]), str(r["mode"]), str(r["protocol"]),
                           int(r["batch"])))

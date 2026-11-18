@@ -39,7 +39,10 @@ eigens = None  # Not used in snippet, but left in for consistency
 # Define the ScNetwork
 # --------------------------------------------------
 class ScNetwork(nn.Module):
-    def __init__(self, input_dim):
+    def __init__(self, input_dim, n_neurons=64, n_hidden_layers=3, n_out=5, backend="tcnn"):
+        """Defaults: the published benchmark network (tcnn FullyFusedMLP, 3 x 64, 5 cross coefficients).
+        (32, 2, 10) is the current two-body MLP (4 -> 32 -> 32 -> 10; the cross block uses the first five
+        outputs). backend "torch" evaluates the same shape with fp32 nn.Linear layers instead of tcnn."""
         super(ScNetwork, self).__init__()
         lc = torch.zeros(3, 3, 3, dtype=torch.float)
         lc[0, 1, 2] = 1
@@ -64,15 +67,22 @@ class ScNetwork(nn.Module):
             "otype": "FullyFusedMLP",    # The magic happens here
             "activation": "Tanh",        # Tanh as per your original
             "output_activation": "None",
-            "n_neurons": 64,             # Width
-            "n_hidden_layers": 3         # Hidden layers (excluding input/output)
+            "n_neurons": n_neurons,             # Width
+            "n_hidden_layers": n_hidden_layers  # Hidden layers (excluding input/output)
         }
-        
-        self.layers = tcnn.Network(
-            n_input_dims=input_dim,
-            n_output_dims=5,
-            network_config=config
-        )
+
+        if backend == "tcnn":
+            self.layers = tcnn.Network(
+                n_input_dims=input_dim,
+                n_output_dims=n_out,
+                network_config=config
+            )
+        else:
+            mods, d = [], input_dim
+            for _ in range(n_hidden_layers):
+                mods += [nn.Linear(d, n_neurons), nn.Tanh()]
+                d = n_neurons
+            self.layers = nn.Sequential(*mods, nn.Linear(d, n_out))
 
     def L3(self, d):
         """
@@ -85,7 +95,7 @@ class ScNetwork(nn.Module):
     def forward(self, X, force):
         d_vec, r = X[:, :3], X[:, 3]
 
-        sc = self.layers(X)
+        sc = self.layers(X).float()   # tcnn returns fp16
 
         # build the mobility matrix
         d_vec = d_vec / r.unsqueeze(-1)

@@ -53,6 +53,10 @@ write_manifest() {
         echo "image       ${NEMO_IMAGE:-?} (baked NEMO_GIT_SHA of the image itself is not used)"
         echo "---- md5"
         md5sum "$WIDEBVH_BUILD_DIR"/lib*.so /workspace/cloud/pod_bootstrap.sh /workspace/cloud/jobs/*.sh
+        echo "---- md5 of the model weights the moments operator loads (must equal the laptop's HEAD)"
+        md5sum data/models/two_body_mlp32_exact.wt data/models/two_body_mlp32_exact.json \
+            experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt experiments/nbody_diag_v2_pc8c_t32.wt \
+            data/models/self_interaction_model.pt benchmarks/performance_grand_M.py src/gpu_mob_2b.py
         echo "python      $(command -v python)"
         python -c "import torch, warp, triton; print('torch', torch.__version__, 'cuda', torch.version.cuda, 'warp', warp.__version__, 'triton', triton.__version__)"
         echo "---- nvidia-smi"; nvidia-smi

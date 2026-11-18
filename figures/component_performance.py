@@ -64,7 +64,7 @@ FAR_CSV = REPO_ROOT / "data" / "fig10_far_field_h200_v3_f32l3_run18190792.csv"
 FAR_CUTOFF, FAR_FP32_LEVEL = 8.0, 3
 # Reference line: NeMO n-body's translational PRMSE vs MFS, Fig 3 protocol.
 ACC_CSV = REPO_ROOT / "data" / "paper_accuracy_v2.csv"
-ACC_OP, ACC_EXP, ACC_N, ACC_SEEDS = "M_mom_v3_nb8lin_tr2_pc8c_diag", "fig3", 200, 10
+ACC_OP, ACC_EXP, ACC_N, ACC_SEEDS = "M_mom_v3_t32_diag", "fig3", 200, 10
 FAR_PHI = 0.1  # the uniform_large_0.1_<N> clouds of the far-field runs
 
 # Each figure occupies roughly half a text width once the two are set side by
@@ -149,7 +149,8 @@ def pair_kernel_figure(save=True, protocol="matched", mode="compile"):
     fig, ax = plt.subplots(figsize=FIGSIZE, constrained_layout=True)
 
     b_rpy, t_rpy = _load_pair_kernels("rpy", mode, protocol)
-    b_ft, t_ft = _load_pair_kernels("ft", mode, protocol)
+    # "mlp32": the current two-body MLP (4 -> 32 -> 32 -> 10); "ft" is the previous benchmark network (3 x 64 -> 5).
+    b_ft, t_ft = _load_pair_kernels("mlp32", mode, protocol)
 
     ax.plot(b_rpy, t_rpy / 1e9, marker="s", ms=4, lw=1.4, color=C_RPY,
             label="RPY (analytic)")
