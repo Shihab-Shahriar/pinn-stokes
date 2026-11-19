@@ -42,8 +42,8 @@ PAIR_WT = "experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt"
 DIAG_WT = "experiments/nbody_diag_v2_pc8c_t32.wt"
 CUTOFF = 8.0
 
-N_GRID = [10, 20, 50, 100, 200, 300, 500, 750, 1000]
-PHI_GRID = [0.025, 0.05, 0.10, 0.15, 0.20, 0.25]   # 0.30 cannot be reached by random placement
+N_GRID = [10, 15, 20, 35, 50, 75, 100, 150, 200, 250, 300, 400, 500, 625, 750, 875, 1000]
+PHI_GRID = [0.025, 0.05, 0.075, 0.10, 0.125, 0.15, 0.175, 0.20, 0.225, 0.25]   # 0.30 cannot be reached by random placement
 DEFAULT_CSV = "data/spd_map_uniform_gap005.csv"
 OPS = ["rpy", "nemo2b", "nemo"]
 
