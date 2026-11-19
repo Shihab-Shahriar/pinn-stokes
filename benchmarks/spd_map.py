@@ -43,7 +43,7 @@ DIAG_WT = "experiments/nbody_diag_v2_pc8c_t32.wt"
 CUTOFF = 8.0
 
 N_GRID = [10, 20, 50, 100, 200, 300, 500, 750, 1000]
-PHI_GRID = [0.025, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30]
+PHI_GRID = [0.025, 0.05, 0.10, 0.15, 0.20, 0.25]   # 0.30 cannot be reached by random placement
 DEFAULT_CSV = "data/spd_map_uniform_gap005.csv"
 OPS = ["rpy", "nemo2b", "nemo"]
 
@@ -185,10 +185,10 @@ def reference_apply(centers, forces):
 
 
 def cmd_run(args):
-    done = set()
+    done = {}   # (N, phi, seed) -> configuration could be generated
     if os.path.exists(args.csv):
         prev = pd.read_csv(args.csv)
-        done = {(int(r.N), round(float(r.phi), 4), int(r.seed)) for r in prev.itertuples()}
+        done = {(int(r.N), round(float(r.phi), 4), int(r.seed)): r.verdict != "infeasible" for r in prev.itertuples()}
     stamp = {"gap": args.gap, "git_sha": os.environ.get("NEMO_GIT_SHA", "unknown"),
              "two_body_md5": md5(TWO_BODY_WT), "pair_md5": md5(PAIR_WT), "diag_md5": md5(DIAG_WT)}
     print("stamp:", stamp, flush=True)
@@ -197,9 +197,16 @@ def cmd_run(args):
     gpu = torch.cuda.get_device_name(0)
     for n in args.n:
         for phi in args.phi:
-            for k in range(args.seeds):
+            # seeds are tried in order until args.seeds of them yield a configuration (random placement
+            # can fail in a small dense box); k < 250 keeps the seeds of neighbouring cells disjoint
+            good = 0
+            for k in range(args.max_tries):
+                if good >= args.seeds:
+                    break
                 seed = 100000 * n + 10 * int(round(phi * 1000)) + k
-                if (n, round(phi, 4), seed) in done:
+                key = (n, round(phi, 4), seed)
+                if key in done:
+                    good += done[key]
                     continue
                 t0 = time.perf_counter()
                 centers = make_config(n, phi, seed, args.gap)
@@ -207,6 +214,7 @@ def cmd_run(args):
                 if centers is None:
                     rows = [{**base, "op": "none", "verdict": "infeasible"}]
                 else:
+                    good += 1
                     t1 = time.perf_counter()
                     mats = asm.assemble(centers)
                     t2 = time.perf_counter()
@@ -281,6 +289,7 @@ def main():
     r.add_argument("--n", type=int, nargs="+", default=N_GRID)
     r.add_argument("--phi", type=float, nargs="+", default=PHI_GRID)
     r.add_argument("--seeds", type=int, default=5)
+    r.add_argument("--max-tries", type=int, default=240)
     r.add_argument("--gap", type=float, default=0.05)
     r.add_argument("--csv", default=DEFAULT_CSV)
     r.set_defaults(fn=cmd_run)
