@@ -241,31 +241,24 @@ def cmd_plot(args):
     import matplotlib.pyplot as plt
 
     df = pd.read_csv(args.csv)
-    ok = df[df.op != "none"]
-    wide = ok.pivot_table(index=["N", "phi", "seed"], columns="op", values="lam_min").reset_index()
-    wide["ratio"] = wide["nemo"] / wide["rpy"]
-    verdict = ok[ok.op == "nemo"].set_index(["N", "phi", "seed"])["verdict"]
+    ok = df[df.op == args.op]
     ns = sorted(df.N.unique())
     phis = sorted(ok.phi.unique())
     Z = np.full((len(phis), len(ns)), np.nan)
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
     for i, phi in enumerate(phis):
         for j, n in enumerate(ns):
-            cell = wide[(wide.N == n) & np.isclose(wide.phi, phi)]
-            if cell.empty:
+            v = ok[(ok.N == n) & np.isclose(ok.phi, phi)].verdict
+            if v.empty:
                 ax.text(j, i, "n/a", ha="center", va="center", fontsize=7, color="0.5")
                 continue
-            Z[i, j] = cell.ratio.min()
-            v = verdict.loc[[(n, p, s) for p, s in zip(cell.phi, cell.seed)]]
-            ax.text(j, i, f"{int((v == 'spd').sum())}/{len(v)}", ha="center", va="center", fontsize=7,
-                    color="k", fontweight="normal" if (v == "spd").all() else "bold")
-    # diverging: negative (not positive definite) warm, positive cool, neutral gray at zero
-    from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
-    cmap = LinearSegmentedColormap.from_list("spd", ["#b2452c", "#e9a48f", "#e6e6e6", "#9ec3e6", "#2f6fb0"])
-    lim_lo = min(-0.05, np.nanmin(Z))
-    lim_hi = max(0.05, np.nanmax(Z))
-    im = ax.imshow(Z, origin="lower", aspect="auto", cmap=cmap,
-                   norm=TwoSlopeNorm(vmin=lim_lo, vcenter=0.0, vmax=lim_hi))
+            k = int((v == "spd").sum())
+            Z[i, j] = 100.0 * k / len(v)
+            ax.text(j, i, f"{k}/{len(v)}", ha="center", va="center", fontsize=7, color="k")
+    # sequential, one hue: share of seeds whose mobility matrix is positive definite
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("spd", ["#f2f4f7", "#4f93d2"])
+    im = ax.imshow(Z, origin="lower", aspect="auto", cmap=cmap, vmin=0, vmax=100)
     ax.set_xticks(np.arange(-.5, len(ns)), minor=True)
     ax.set_yticks(np.arange(-.5, len(phis)), minor=True)
     ax.grid(which="minor", color="w", linewidth=1.5)
@@ -275,7 +268,7 @@ def cmd_plot(args):
     ax.set_xlabel("Number of particles $N$")
     ax.set_ylabel(r"Volume fraction $\phi$ (%)")
     cb = fig.colorbar(im, ax=ax)
-    cb.set_label(r"$\lambda_{\min}$(NeMO) / $\lambda_{\min}$(RPY), worst seed")
+    cb.set_label("Positive definite (% of configurations)")
     fig.tight_layout()
     fig.savefig(args.out)
     print("wrote", args.out)
@@ -294,6 +287,7 @@ def main():
     p = sub.add_parser("plot")
     p.add_argument("--csv", default=DEFAULT_CSV)
     p.add_argument("--out", default="figures/spd_map_uniform.pdf")
+    p.add_argument("--op", default="nemo", choices=OPS)
     p.set_defaults(fn=cmd_plot)
     args = ap.parse_args()
     args.fn(args)
