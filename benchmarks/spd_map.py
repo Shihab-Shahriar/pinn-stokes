@@ -253,7 +253,8 @@ def cmd_plot(args):
     ns = sorted(df.N.unique())
     phis = sorted(ok.phi.unique())
     Z = np.full((len(phis), len(ns)), np.nan)
-    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    fs = 7 if len(ns) <= 10 else 5.5
+    fig, ax = plt.subplots(figsize=(6.4 if len(ns) <= 10 else 7.4, 3.6))
     for i, phi in enumerate(phis):
         for j, n in enumerate(ns):
             v = ok[(ok.N == n) & np.isclose(ok.phi, phi)].verdict
@@ -262,7 +263,7 @@ def cmd_plot(args):
                 continue
             k = int((v == "spd").sum())
             Z[i, j] = 100.0 * k / len(v)
-            ax.text(j, i, f"{k}/{len(v)}", ha="center", va="center", fontsize=7, color="k")
+            ax.text(j, i, f"{k}/{len(v)}", ha="center", va="center", fontsize=fs, color="k")
     # sequential, one hue: share of seeds whose mobility matrix is positive definite
     from matplotlib.colors import LinearSegmentedColormap
     cmap = LinearSegmentedColormap.from_list("spd", ["#f2f4f7", "#4f93d2"])
@@ -271,7 +272,7 @@ def cmd_plot(args):
     ax.set_yticks(np.arange(-.5, len(phis)), minor=True)
     ax.grid(which="minor", color="w", linewidth=1.5)
     ax.tick_params(which="minor", length=0)
-    ax.set_xticks(range(len(ns)), [str(n) for n in ns])
+    ax.set_xticks(range(len(ns)), [str(n) for n in ns], fontsize=10 if len(ns) <= 10 else 7.5)
     ax.set_yticks(range(len(phis)), [f"{100 * p:g}" for p in phis])
     ax.set_xlabel("Number of particles $N$")
     ax.set_ylabel(r"Volume fraction $\phi$ (%)")
