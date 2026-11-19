@@ -239,7 +239,6 @@ def cmd_plot(args):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.colors import LogNorm
 
     df = pd.read_csv(args.csv)
     ok = df[df.op != "none"]
@@ -247,7 +246,7 @@ def cmd_plot(args):
     wide["ratio"] = wide["nemo"] / wide["rpy"]
     verdict = ok[ok.op == "nemo"].set_index(["N", "phi", "seed"])["verdict"]
     ns = sorted(df.N.unique())
-    phis = sorted(df.phi.unique())
+    phis = sorted(ok.phi.unique())
     Z = np.full((len(phis), len(ns)), np.nan)
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
     for i, phi in enumerate(phis):
@@ -259,12 +258,18 @@ def cmd_plot(args):
             Z[i, j] = cell.ratio.min()
             v = verdict.loc[[(n, p, s) for p, s in zip(cell.phi, cell.seed)]]
             ax.text(j, i, f"{int((v == 'spd').sum())}/{len(v)}", ha="center", va="center", fontsize=7,
-                    color="k" if (v == "spd").all() else "w", fontweight="normal" if (v == "spd").all() else "bold")
-    pos = np.where(Z > 0, Z, np.nan)
-    im = ax.imshow(pos, origin="lower", aspect="auto", cmap="viridis",
-                   norm=LogNorm(vmin=np.nanmin(pos), vmax=max(1.0, np.nanmax(pos))))
-    neg = np.where(Z <= 0, 1.0, np.nan)
-    ax.imshow(neg, origin="lower", aspect="auto", cmap="Reds", vmin=0, vmax=1.3)
+                    color="k", fontweight="normal" if (v == "spd").all() else "bold")
+    # diverging: negative (not positive definite) warm, positive cool, neutral gray at zero
+    from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
+    cmap = LinearSegmentedColormap.from_list("spd", ["#b2452c", "#e9a48f", "#e6e6e6", "#9ec3e6", "#2f6fb0"])
+    lim_lo = min(-0.05, np.nanmin(Z))
+    lim_hi = max(0.05, np.nanmax(Z))
+    im = ax.imshow(Z, origin="lower", aspect="auto", cmap=cmap,
+                   norm=TwoSlopeNorm(vmin=lim_lo, vcenter=0.0, vmax=lim_hi))
+    ax.set_xticks(np.arange(-.5, len(ns)), minor=True)
+    ax.set_yticks(np.arange(-.5, len(phis)), minor=True)
+    ax.grid(which="minor", color="w", linewidth=1.5)
+    ax.tick_params(which="minor", length=0)
     ax.set_xticks(range(len(ns)), [str(n) for n in ns])
     ax.set_yticks(range(len(phis)), [f"{100 * p:g}" for p in phis])
     ax.set_xlabel("Number of particles $N$")
