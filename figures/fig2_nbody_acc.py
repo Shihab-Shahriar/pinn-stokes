@@ -6,7 +6,7 @@ The four stages are the shipped operators, each evaluated end-to-end on sampled 
 configurations (truth = the configuration's full MFS grand mobility matrix from data/multibody_v2/).
 The current stack (2026-11-15) runs on the exact-label two-body MLP (two_body_mlp32_exact.pt) with the n-body
 models retrained on residuals relative to it (the _t32 models):
-  2b       2-body only                    NNMob (self + 2-body NN within 6, RPY beyond), the 2b MLP
+  2b       2-body only                    NNMob (self + 2-body NN within 8, RPY beyond), the 2b MLP
   b1       2-body + K=10 neighbour network Mob_Op_Nbody, nbody_pinn_b1_v2.pt (K=10, r_c=6) on the published 2b net
                                           it was trained against; the earlier n-body correction, drawn as a reference
                                           row in the bar figure
@@ -70,11 +70,13 @@ def build_ops():
     common = dict(shape="sphere", self_nn_path=SELF_PATH, two_nn_path=TWO_BODY_PATH)
     mom = dict(common, nbody_nn_path=PAIR_MODEL,
                switch_dist=8.0, pair_cutoff=8.0, neighbor_cutoff=8.0, max_neighbors=None)
-    ops = {"2b": NNMob(**common),
+    ops = {"2b": NNMob(**common, switch_dist=8.0),
            "b1": Mob_Op_Nbody(**dict(common, two_nn_path=TWO_BODY_B1), nbody_nn_path="data/models/nbody_pinn_b1_v2.pt",
                               switch_dist=6.0),
            "moments": Mob_Op_Nbody_Moments(**mom),
            "diag": Mob_Op_Nbody_Moments(**mom, diag_nn_path=DIAG_MODEL, diag_cutoff=8.0)}
+    for stage in ("2b", "moments", "diag"):
+        assert ops[stage].switch_dist == 8.0, (stage, ops[stage].switch_dist)
     for stage in ("moments", "diag"):
         lay = ops[stage].nbody_layout
         assert (lay["version"], lay["bases"]) == ("v3", "linear_tr2"), lay
@@ -190,8 +192,8 @@ def plot(df: pd.DataFrame, out_stem: Path):
 # bar above it). The earlier K=10 neighbour network (b1) is still evaluated and printed, but no
 # longer drawn.
 BAR_ROWS = [("2b", "NeMO 2-body", STAGE_COLORS["2b"]),
-            ("moments", "+ $n$-body correction (band moments)", STAGE_COLORS["moments"]),
-            ("diag", "+ learned diagonal (= NeMO)", STAGE_COLORS["diag"])]
+            ("moments", "+ many-body cross correction", STAGE_COLORS["moments"]),
+            ("diag", "+ many-body diagonal (= NeMO)", STAGE_COLORS["diag"])]
 
 
 def plot_bars(df: pd.DataFrame, out_stem: Path):
