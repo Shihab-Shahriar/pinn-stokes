@@ -498,10 +498,11 @@ def reference_data_generation(shape, delta, numParticles, tol=1e-7, seed=42):
 
 
 def uniform_sphere_cluster(volume_fraction, numParticles, radius=1.0,
-                           max_attempts=10000, seed=42):
+                           max_attempts=10000, seed=42, min_separation=0.05):
     """Generate a random non-overlapping cluster of spheres.
 
-    seed can be an int or None.
+    seed can be an int or None. min_separation is the smallest allowed surface-to-surface gap
+    (0.05 since 2026-11-18; the test sets and figures generated before that used 0.1).
     """
     rng = np.random.default_rng(seed)
 
@@ -512,7 +513,7 @@ def uniform_sphere_cluster(volume_fraction, numParticles, radius=1.0,
     bbox_side = bbox_volume ** (1 / 3)
     bbox_half = 0.5 * bbox_side
 
-    MIN_SEPARATION = .1  # minimum surface-to-surface separation
+    MIN_SEPARATION = min_separation  # minimum surface-to-surface separation
 
     positions = np.zeros((numParticles, 3), dtype=np.float64)
     if numParticles > 0:
