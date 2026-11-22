@@ -34,7 +34,7 @@ def _configs():
 @triton.autotune(configs=_configs(), key=["N", "M"])
 @triton.jit
 def oseen_offdiag_kernel(
-    b_ptr, s_ptr, c_ptr, sys_start_ptr, sys_end_ptr, S_ptr, W_ptr,
+    b_ptr, s_ptr, c_ptr, a_ptr, sys_start_ptr, sys_end_ptr, S_ptr, W_ptr,
     N, M, R, LD,
     BN: tl.constexpr, BM: tl.constexpr, BR: tl.constexpr,
     TWO_LEVEL: tl.constexpr, PREC: tl.constexpr,
@@ -48,9 +48,10 @@ def oseen_offdiag_kernel(
     mask_r = offs_r < R
     offs_m0 = tl.arange(0, BM)
 
-    bx = tl.load(b_ptr + offs_n * 3 + 0, mask=mask_n, other=0.0)
-    by = tl.load(b_ptr + offs_n * 3 + 1, mask=mask_n, other=0.0)
-    bz = tl.load(b_ptr + offs_n * 3 + 2, mask=mask_n, other=0.0)
+    ap = tl.load(a_ptr + p)        # sphere radius (1.0 for the monodisperse path: the products below are exact)
+    bx = tl.load(b_ptr + offs_n * 3 + 0, mask=mask_n, other=0.0) * ap
+    by = tl.load(b_ptr + offs_n * 3 + 1, mask=mask_n, other=0.0) * ap
+    bz = tl.load(b_ptr + offs_n * 3 + 2, mask=mask_n, other=0.0) * ap
     cpx = tl.load(c_ptr + p * 3 + 0)
     cpy = tl.load(c_ptr + p * 3 + 1)
     cpz = tl.load(c_ptr + p * 3 + 2)
@@ -64,6 +65,7 @@ def oseen_offdiag_kernel(
     for q in range(q0, q1):
         # self term excluded by a multiplicative mask (branch-free; costs 1/P extra work)
         wq = (q != p).to(tl.float32)
+        aq = tl.load(a_ptr + q)
         dx = (cpx - tl.load(c_ptr + q * 3 + 0)).to(tl.float32)
         dy = (cpy - tl.load(c_ptr + q * 3 + 1)).to(tl.float32)
         dz = (cpz - tl.load(c_ptr + q * 3 + 2)).to(tl.float32)
@@ -81,9 +83,9 @@ def oseen_offdiag_kernel(
         for m0 in range(0, M, BM):
             offs_m = m0 + offs_m0
             mask_m = offs_m < M
-            sx = tl.load(s_ptr + offs_m * 3 + 0, mask=mask_m, other=0.0)
-            sy = tl.load(s_ptr + offs_m * 3 + 1, mask=mask_m, other=0.0)
-            sz = tl.load(s_ptr + offs_m * 3 + 2, mask=mask_m, other=0.0)
+            sx = tl.load(s_ptr + offs_m * 3 + 0, mask=mask_m, other=0.0) * aq
+            sy = tl.load(s_ptr + offs_m * 3 + 1, mask=mask_m, other=0.0) * aq
+            sz = tl.load(s_ptr + offs_m * 3 + 2, mask=mask_m, other=0.0) * aq
             rx = bqx[:, None] - sx[None, :]
             ry = bqy[:, None] - sy[None, :]
             rz = bqz[:, None] - sz[None, :]
@@ -124,7 +126,7 @@ def oseen_offdiag_kernel(
     tl.store(Wbase + 2 * LD, acc_z * INV_8PI, mask=mW)
 
 
-def oseen_offdiag_triton(b32, s32, c64, sys_start, sys_end, S32, W32, R: int, prec: str = "ieee",
+def oseen_offdiag_triton(b32, s32, c64, a32, sys_start, sys_end, S32, W32, R: int, prec: str = "ieee",
                          two_level: bool = True):
     """Launch the kernel.  b32 (N,3) s32 (M,3) fp32 contiguous; c64 (P_tot,3) fp64; sys_* (P_tot,) int32;
     S32 (3M, LD) -> W32 (3N, LD) fp32 contiguous, LD = P_tot * R."""
@@ -136,6 +138,6 @@ def oseen_offdiag_triton(b32, s32, c64, sys_start, sys_end, S32, W32, R: int, pr
     assert S32.is_contiguous() and W32.is_contiguous() and b32.is_contiguous() and s32.is_contiguous()
     assert c64.is_contiguous() and c64.dtype == b32.dtype.__class__ or True  # dtype checked below
     grid = lambda meta: (P_tot, triton.cdiv(N, meta["BN"]), triton.cdiv(R, meta["BR"]))
-    oseen_offdiag_kernel[grid](b32, s32, c64, sys_start, sys_end, S32, W32, N, M, R, LD,
+    oseen_offdiag_kernel[grid](b32, s32, c64, a32, sys_start, sys_end, S32, W32, N, M, R, LD,
                                TWO_LEVEL=two_level, PREC=prec)
     return W32

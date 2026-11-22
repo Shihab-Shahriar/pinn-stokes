@@ -93,8 +93,13 @@ class MFSConvergenceError(RuntimeError):
 class _Ctx:
     """Concatenated systems: centres, system ranges, column layout."""
 
-    def __init__(self, c64: torch.Tensor, P_c: int, n_sys: int, R: int):
+    def __init__(self, c64: torch.Tensor, P_c: int, n_sys: int, R: int, a64: Optional[torch.Tensor] = None):
         self.c64 = c64
+        # per-particle radii (polydisperse): None = unit spheres (the original code path, untouched)
+        self.a64 = a64
+        self.a32 = (torch.ones(c64.shape[0], dtype=torch.float32, device=c64.device) if a64 is None
+                    else a64.to(torch.float32).contiguous())
+        self.col_a = None if a64 is None else a64.repeat_interleave(R)      # (LD,) radius of column p*R + r
         self.P_c, self.n_sys, self.R = P_c, n_sys, R
         self.P_tot = P_c * n_sys
         self.LD = self.P_tot * R
@@ -156,7 +161,7 @@ class BatchedMFS:
         from src.mfs_batched_kernels import oseen_offdiag_triton
         S32 = S.to(torch.float32).contiguous()
         W32 = torch.empty((3 * self.N, ctx.LD), dtype=torch.float32, device=self.device)
-        oseen_offdiag_triton(self.b32, self.s32, ctx.c64, ctx.sys_start, ctx.sys_end, S32, W32, ctx.R,
+        oseen_offdiag_triton(self.b32, self.s32, ctx.c64, ctx.a32, ctx.sys_start, ctx.sys_end, S32, W32, ctx.R,
                              prec=self.prec, two_level=self.two_level)
         return W32
 
@@ -175,8 +180,12 @@ class BatchedMFS:
             Ssys = Ssys.permute(1, 0, 2).reshape(P_c * 3 * M, R)                    # (P_c*3M, R): (q, 3m+j)
             for pl in range(P_c):
                 p = base + pl
-                bp = self.b64 + ctx.c64[p]                                          # (N, 3)
-                sq = self.s64[None, :, :] + cs[:, None, :]                          # (P_c, M, 3)
+                if ctx.a64 is None:
+                    bp = self.b64 + ctx.c64[p]                                      # (N, 3)
+                    sq = self.s64[None, :, :] + cs[:, None, :]                      # (P_c, M, 3)
+                else:
+                    bp = self.b64 * ctx.a64[p] + ctx.c64[p]
+                    sq = self.s64[None, :, :] * ctx.a64[base:base + P_c, None, None] + cs[:, None, :]
                 r = bp[None, :, None, :] - sq[:, None, :, :]                        # (Q, N, M, 3)
                 inv = 1.0 / torch.linalg.norm(r, dim=-1)                            # (Q, N, M)
                 inv[pl] = 0.0                                                       # exclude self
@@ -187,14 +196,24 @@ class BatchedMFS:
                 W[:, p * R:(p + 1) * R] = (Gm @ Ssys) * INV_8PI
         return W
 
-    def apply_Kf(self, W: torch.Tensor) -> torch.Tensor:
-        """K_f W in the GEMM dtype, returned in the working dtype (3M, LD)."""
+    def apply_Kf(self, W: torch.Tensor, ctx: Optional[_Ctx] = None) -> torch.Tensor:
+        """K_f W in the GEMM dtype, returned in the working dtype (3M, LD).  Polydisperse: a sphere of radius a
+        is the unit template scaled by a, for which x' = [f/a; V; a Omega] = B_inv [-W; F/a; T/a^2], so the
+        strengths are a * (K_f W) and the angular velocities (K_v W)[3:] / a."""
         KW = self.K_f_gemm @ W.to(self.gemm_dtype)
+        if ctx is not None and ctx.col_a is not None:
+            KW = KW * ctx.col_a.to(KW.dtype)
         return KW.to(self.wdtype)
+
+    def _Kv(self, W: torch.Tensor, ctx: _Ctx) -> torch.Tensor:
+        KV = self.K_v @ W.to(torch.float64)
+        if ctx.col_a is not None:
+            KV[3:] = KV[3:] / ctx.col_a
+        return KV
 
     def matvec(self, W: torch.Tensor, ctx: _Ctx) -> torch.Tensor:
         """T W = W + Wop (K_f W)."""
-        return W + self.oseen_offdiag(self.apply_Kf(W), ctx)
+        return W + self.oseen_offdiag(self.apply_Kf(W, ctx), ctx)
 
     # ------------------------------------------------------------------ column reductions
     def _col_view(self, V: torch.Tensor, ctx: _Ctx) -> torch.Tensor:
@@ -225,20 +244,20 @@ class BatchedMFS:
         n = self._vel_view(Vn, ctx).pow(2).sum(dim=(0, 2)).sqrt()
         return d / torch.where(n > 0, n, torch.ones_like(n))
 
-    def _velocities(self, X0_v: torch.Tensor, W: torch.Tensor) -> torch.Tensor:
-        return X0_v - self.K_v @ W.to(torch.float64)
+    def _velocities(self, X0_v: torch.Tensor, W: torch.Tensor, ctx: _Ctx) -> torch.Tensor:
+        return X0_v - self._Kv(W, ctx)
 
     def _jacobi(self, b: torch.Tensor, ctx: _Ctx, X0_v: torch.Tensor, tol: float, tol_v: float,
                 max_iter: int, info: SolveInfo):
         W = b.clone()
-        Vp = self._velocities(X0_v, W)
+        Vp = self._velocities(X0_v, W, ctx)
         dv_prev = torch.full((ctx.n_sys, ctx.R), float("inf"), dtype=torch.float64, device=self.device)
         dv = dv_prev
         for it in range(max_iter):
-            Wn = b - self.oseen_offdiag(self.apply_Kf(W), ctx)
+            Wn = b - self.oseen_offdiag(self.apply_Kf(W, ctx), ctx)
             info.n_matvec += 1
             W = Wn
-            Vn = self._velocities(X0_v, W)
+            Vn = self._velocities(X0_v, W, ctx)
             dv_prev, dv = dv, self._vel_rel_change(Vn, Vp, ctx)
             Vp = Vn
             info.iters = it + 1
@@ -260,7 +279,7 @@ class BatchedMFS:
         W = torch.zeros_like(b)
         r = b.clone()
         rel = beta0 / beta0_safe
-        Vbase = self._velocities(X0_v, W)                                 # velocities at the restart base
+        Vbase = self._velocities(X0_v, W, ctx)                                 # velocities at the restart base
         Vp = Vbase
         dv = torch.full((n_sys, R), float("inf"), dtype=torch.float64, device=dev)
         dv_prev = dv
@@ -269,7 +288,7 @@ class BatchedMFS:
             beta = self._norm_cols(r, ctx)
             beta_safe = torch.where(beta > 0, beta, torch.ones_like(beta))
             V = [r / self._bcast(beta_safe, ctx).expand_as(self._col_view(r, ctx)).reshape_as(r)]
-            KV = [self.K_v @ V[0].to(torch.float64)]                       # (6, LD) per basis vector
+            KV = [self._Kv(V[0], ctx)]                       # (6, LD) per basis vector
             H = torch.zeros((m + 1, m, n_sys, R), dtype=torch.float64, device=dev)
             cs = torch.zeros((m, n_sys, R), dtype=torch.float64, device=dev)
             sn = torch.zeros((m, n_sys, R), dtype=torch.float64, device=dev)
@@ -289,7 +308,7 @@ class BatchedMFS:
                 H[k + 1, k] = hk1
                 hk1_safe = torch.where(hk1 > 0, hk1, torch.ones_like(hk1))
                 V.append(w / self._bcast(hk1_safe, ctx).expand_as(self._col_view(w, ctx)).reshape_as(w))
-                KV.append(self.K_v @ V[-1].to(torch.float64))
+                KV.append(self._Kv(V[-1], ctx))
                 for i in range(k):
                     t1 = cs[i] * H[i, k] + sn[i] * H[i + 1, k]
                     t2 = -sn[i] * H[i, k] + cs[i] * H[i + 1, k]
@@ -321,7 +340,7 @@ class BatchedMFS:
             r = b - self.matvec(W, ctx)
             info.n_matvec += 1
             rel = self._norm_cols(r, ctx) / beta0_safe
-            Vbase = self._velocities(X0_v, W)
+            Vbase = self._velocities(X0_v, W, ctx)
             info.restarts = cycle + 1
             if bool((rel <= tol).all()) or bool((torch.maximum(dv, dv_prev) <= tol_v).all()):
                 break
@@ -366,9 +385,23 @@ class BatchedMFS:
             assert p.shape == (P_c, 3), "all systems in a batch must have the same particle count (P, 3)"
         return lst
 
-    def _make_ctx(self, positions_list: List[np.ndarray], R: int) -> _Ctx:
+    def _isolated(self, FT: torch.Tensor, ctx: _Ctx) -> torch.Tensor:
+        """Isolated-sphere solution X0 = [f; V; Omega] (3M+6, LD) for the force/torque columns FT (6, LD)."""
+        if ctx.col_a is None:
+            return self.C @ FT
+        X0 = self.C @ torch.cat([FT[:3] / ctx.col_a, FT[3:] / ctx.col_a ** 2], 0)
+        X0[:3 * self.M] *= ctx.col_a
+        X0[3 * self.M + 3:] /= ctx.col_a
+        return X0
+
+    def _make_ctx(self, positions_list: List[np.ndarray], R: int, radii_list=None) -> _Ctx:
         c64 = torch.as_tensor(np.concatenate(positions_list, 0), dtype=torch.float64, device=self.device).contiguous()
-        return _Ctx(c64, positions_list[0].shape[0], len(positions_list), R)
+        a64 = None
+        if radii_list is not None:
+            a64 = torch.as_tensor(np.concatenate([np.asarray(a, dtype=np.float64).reshape(-1) for a in radii_list]),
+                                  dtype=torch.float64, device=self.device).contiguous()
+            assert a64.shape[0] == c64.shape[0]
+        return _Ctx(c64, positions_list[0].shape[0], len(positions_list), R, a64)
 
     def columns_per_budget(self, P_c: int, m: Optional[int] = None) -> int:
         """Max number of (system, column) pairs that fit the memory budget."""
@@ -390,11 +423,12 @@ class BatchedMFS:
             W = self._gmres(b, ctx, X0_v, tol, tol_v, m, max_restarts, info)
         else:
             raise ValueError(method)
-        return self._velocities(X0_v, W)                                   # (6, LD)
+        return self._velocities(X0_v, W, ctx)                                   # (6, LD)
 
     def solve(self, positions, forces, *, tol: Optional[float] = None, tol_v: Optional[float] = None,
               method: str = "gmres", max_iter: Optional[int] = None, m: Optional[int] = None,
-              max_restarts: Optional[int] = None, raise_on_fail: bool = True, cols_chunk: Optional[int] = None):
+              max_restarts: Optional[int] = None, raise_on_fail: bool = True, cols_chunk: Optional[int] = None,
+              radii=None):
         """Velocities (P_tot, 6, R) fp64 (a list per system if `positions` is a list) and SolveInfo.
 
         positions: (P,3) or list of (P_c,3) with equal P_c; forces: (P,6,R) or list of (P_c,6,R): column r of
@@ -407,6 +441,7 @@ class BatchedMFS:
         max_restarts = self.max_restarts if max_restarts is None else int(max_restarts)
         pos_list = self._to_positions_list(positions)
         as_list = isinstance(positions, (list, tuple))
+        radii_list = None if radii is None else (list(radii) if as_list else [radii])   # per-particle radii (P_c,)
         f_list = list(forces) if isinstance(forces, (list, tuple)) else [forces]
         F = torch.as_tensor(np.concatenate([np.asarray(f, dtype=np.float64) for f in f_list], 0),
                             dtype=torch.float64, device=self.device)                  # (P_tot, 6, R)
@@ -426,9 +461,9 @@ class BatchedMFS:
         for c0 in range(0, R, chunk):
             c1 = min(c0 + chunk, R)
             Rc = c1 - c0
-            ctx = self._make_ctx(pos_list, Rc)
+            ctx = self._make_ctx(pos_list, Rc, radii_list)
             FT = F[:, :, c0:c1].permute(1, 0, 2).reshape(6, ctx.LD)                    # column p*Rc + r
-            X0 = self.C @ FT                                                           # (3M+6, LD) fp64
+            X0 = self._isolated(FT, ctx)                                               # (3M+6, LD) fp64
             sub = SolveInfo(method=method, backend=self.backend, prec=self.prec, tol=tol, P_c=P_c, n_sys=n_sys, R=Rc)
             Vc = self._solve_ctx(ctx, X0, method, tol, tol_v, max_iter, m, max_restarts, sub)
             vel[:, :, c0:c1] = Vc.reshape(6, ctx.P_tot, Rc).permute(1, 0, 2)
@@ -472,27 +507,30 @@ class BatchedMFS:
                 F[s, i, 6 * s + i] = 1.0
         return F
 
-    def solve_mobility_matrix(self, positions, **kw):
+    def solve_mobility_matrix(self, positions, radii=None, **kw):
         """Grand mobility matrix M (6P, 6P) fp64 (torch, on device) with [U;Omega]_t = sum_s M_ts [F;T]_s."""
         pos = np.asarray(positions, dtype=np.float64)
         P = pos.shape[0]
-        vel, info = self.solve(pos, self.unit_forces(P), **kw)
+        vel, info = self.solve(pos, self.unit_forces(P), radii=radii, **kw)
         Mmat = vel.reshape(6 * P, 6 * P)                                 # rows 6t+i', columns 6s+i
         info.symm_err = float(torch.linalg.norm(Mmat - Mmat.T) / torch.linalg.norm(Mmat))
         return Mmat, info
 
-    def solve_mobility_matrix_batch(self, positions_list: Sequence, **kw):
+    def solve_mobility_matrix_batch(self, positions_list: Sequence, radii_list=None, **kw):
         """Same for a list of equal-P configurations, batched on the GPU (chunked by the memory budget)."""
         pos_list = self._to_positions_list(list(positions_list))
         P = pos_list[0].shape[0]
         R = 6 * P
+        if radii_list is not None and hasattr(self, "set_padding"):
+            self.set_padding(radii_list)
         max_cols = self.columns_per_budget(P, kw.get("m", None))
         n_per_batch = max(1, max_cols // R)
         Ms, infos = [], []
         F1 = self.unit_forces(P)
         for i0 in range(0, len(pos_list), n_per_batch):
             batch = pos_list[i0:i0 + n_per_batch]
-            vels, info = self.solve(batch, [F1] * len(batch), **kw)
+            vels, info = self.solve(batch, [F1] * len(batch),
+                                    radii=None if radii_list is None else list(radii_list[i0:i0 + n_per_batch]), **kw)
             for j, v in enumerate(vels):
                 Mmat = v.reshape(6 * P, 6 * P)
                 sub = SolveInfo(**{k: getattr(info, k) for k in ("method", "backend", "prec", "tol", "P_c", "R")},
