@@ -1,0 +1,17 @@
+{
+ "channels": [
+  "sat1",
+  "sat3"
+ ],
+ "use_beta": true,
+ "lam_max": 99.0,
+ "cache": "data/poly_v1_cache.npz",
+ "epochs": 100,
+ "l1": 0.0014130804920569062,
+ "l1_2b": 0.00558538269251585,
+ "resid_left_L1": 0.20776067674160004,
+ "resid_left_L1.5": 0.22030498087406158,
+ "resid_left_L2": 0.2375299334526062,
+ "resid_left_L3": 0.27251893281936646,
+ "resid_left_L4": 0.3179190754890442
+}

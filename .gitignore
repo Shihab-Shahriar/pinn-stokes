@@ -36,3 +36,5 @@ data/paper_accuracy_v2/
 # CMakeLists.txt files (and cuBQL's 3rdParty.txt) must not fall under *.txt above
 extern/widebvh/build*/
 !extern/widebvh/**/*.txt
+# derived from data/poly_v1 by experiments/poly/nbody_poly.py cache (279 MB, over the GitHub file limit)
+data/poly_v1_cache*.npz

@@ -1,0 +1,33 @@
+{
+ "model": "TwoBodyPoly",
+ "hidden": 64,
+ "depth": 3,
+ "lam_max": 1.0,
+ "gap_min": 0.02,
+ "parameters": 9418,
+ "w_energy": 1.0,
+ "train_loss": 3.6496885463614655e-08,
+ "val_loss": 3.597397500186016e-08,
+ "train_time_s": 2002.8304042816162,
+ "error_pct": {
+  "note": "max cross rel / max self over |M0| / max energy-norm / rms energy-norm",
+  "lam 1 gap 0.02-0.1": [
+   0.0424,
+   0.0236,
+   0.0703,
+   0.0221
+  ],
+  "lam 1 gap 0.1-0.5": [
+   0.0175,
+   0.0099,
+   0.0187,
+   0.0143
+  ],
+  "lam 1 gap 0.5-6.5": [
+   0.0575,
+   0.0109,
+   0.0149,
+   0.0083
+  ]
+ }
+}
