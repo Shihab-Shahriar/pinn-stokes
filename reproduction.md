@@ -311,18 +311,19 @@ dense O(N³) solve).
 ## Figure 5 — opposing-force KDE deep dive
 
 The paper's Figure 6 (`figs/accuracy_deep_dive_fields_2x2.pdf`). Protocol of `experiments/accuracy_deep_dive.ipynb`:
-1× N=300 + 10× N=250, φ=0.10, seeds 42–51, opposing ±y unit forces split at the box midplane. The operator is the
+10× N=300, φ=0.10, seeds 42–51 (seed 42 is also panel (b)), minimum surface gap 0.1, opposing ±y unit forces split at
+the box midplane. Until 2026-11-21 the KDE panels used 10× N=250. The operator is the
 current stack since 2026-11-07; until then it was the v2 pc8 stack (`nbody_moments_v2_kinf_rc8_pc8` + `nbody_diag_v2_pc8`
 on the published 2b net).
 
 **Truth: exact BatchedMFS Xfine (torch64) since 2026-11-07,** cached as
-`tmp/nbody_moments_truth_bmfs/uniform_N{250,300}_phi0.1_seed*_split.npz`. With the cache present the run is CPU-only,
+`tmp/nbody_moments_truth_bmfs/uniform_N300_phi0.1_seed*_split.npz` (the N=250 files of the earlier version are kept). With the cache present the run is CPU-only,
 ~1 min. Without it the script falls back to MobMFSTriton Xfine on the fly (the old protocol, ~1.5 h on the 4060).
 
 ```sh
-python figures/fig5_deep_dive.py --write-cases tmp/deep_dive_cases          # configurations + forces (11 files)
+python figures/fig5_deep_dive.py --write-cases tmp/deep_dive_cases          # configurations + forces (10 files)
 # on the cluster, cases copied to scratch; ~90 s per N=250 case on an H200, ~4 min on an A100:
-sbatch slurm/bmfs_truth.sbatch --forcing split --src <cases> --out <out> --N 250 --seeds 42-51   # + --N 300 --seeds 42
+sbatch slurm/bmfs_truth.sbatch --forcing split --src <cases> --out <out> --N 300 --seeds 42-51
 TORCH_COMPILE_DISABLE=1 python figures/fig5_deep_dive.py    # eval + figure (uses the cached truths)
 python figures/fig5_deep_dive.py --plot-only                # re-render from its NPZ
 ```

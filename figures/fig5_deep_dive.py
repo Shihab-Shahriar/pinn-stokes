@@ -9,12 +9,13 @@ models); before that the v2 pc8 stack (nbody_moments_v2_kinf_rc8_pc8 + nbody_dia
 The protocol is experiments/accuracy_deep_dive.ipynb verbatim, only the operator is swapped:
   (b) representative configuration: N=300, seed 42, phi=0.10, vertical-split ("opposing") unit
       force; in-plane error vectors e_i = u_MFS - u_NeMO coloured by |e_i,xy|.
-  (a,c,d) KDE fields over 10 configurations (N=250, seeds 42..51): predicted velocity magnitude
-      (with force arrows), per-particle translational RMSE, and relative RMSE (%).
+  (a,c,d) KDE fields over 10 configurations (N=300, seeds 42..51; N=250 until 2026-11-21): predicted velocity
+      magnitude (with force arrows), per-particle translational RMSE, and relative RMSE (%).
+  All cases keep a minimum surface gap of 0.1 (MIN_GAP).
 Truth: the cached exact BatchedMFS Xfine (torch64) solve of each case in TRUTH_DIR if present, else MobMFSTriton Xfine
 (tol 1e-8) on the fly (~8 min per case on the 4060). The cache is made on an H200:
     python figures/fig5_deep_dive.py --write-cases tmp/deep_dive_cases       # configurations + forces only
-    sbatch slurm/bmfs_truth.sbatch --forcing split --src <cases> --N 250 --seeds 42-51   # and --N 300 --seeds 42
+    sbatch slurm/bmfs_truth.sbatch --forcing split --src <cases> --out <out> --N 300 --seeds 42-51
 KDE surfaces: expected value = weighted KDE /
 unweighted KDE x mean weight on a 220x220 grid, masked below the 8th density percentile.
 
@@ -43,6 +44,7 @@ os.chdir(ROOT)
 os.environ.setdefault("TORCH_COMPILE_DISABLE", "1")
 
 VOL_FRAC = 0.10
+MIN_GAP = 0.1  # surface gap of the cached cases; uniform_sphere_cluster's default became 0.05 on 2026-11-18
 TRUTH_DIR = ROOT / "tmp" / "nbody_moments_truth_bmfs"  # benchmarks/bmfs_uniform_truth.py --forcing split
 
 
@@ -83,7 +85,8 @@ def build_models():
 def make_case(N: int, seed: int):
     from benchmarks.cluster import uniform_sphere_cluster
 
-    centers, _ = uniform_sphere_cluster(volume_fraction=VOL_FRAC, numParticles=N, radius=1.0, seed=seed)
+    centers, _ = uniform_sphere_cluster(volume_fraction=VOL_FRAC, numParticles=N, radius=1.0, seed=seed,
+                                        min_separation=MIN_GAP)
     config = np.concatenate([centers, np.tile([0.0, 0.0, 0.0, 1.0], (N, 1))], axis=1)
     forces = np.concatenate([make_vertical_split(centers), np.zeros((N, 3))], axis=1)
     return centers, config, forces
@@ -243,7 +246,7 @@ def plot(d: dict, out_stem: Path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--num-particles", type=int, default=250, help="particles per KDE configuration")
+    ap.add_argument("--num-particles", type=int, default=300, help="particles per KDE configuration (250 until 2026-11-21)")
     ap.add_argument("--num-configs", type=int, default=10, help="KDE configurations")
     ap.add_argument("--rep-particles", type=int, default=300, help="particles in the representative (b) configuration")
     ap.add_argument("--base-seed", type=int, default=42)
