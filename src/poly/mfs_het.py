@@ -32,7 +32,7 @@ if str(ROOT) not in sys.path:
 
 from src.mfs_batched import BatchedMFS, _Ctx, INV_8PI  # noqa: E402
 
-CACHE = ROOT / "tmp" / "poly_templates"
+CACHE = Path(os.environ.get("POLY_TEMPLATE_DIR", ROOT / "tmp" / "poly_templates"))   # ~30 GB for ratio 8 at n0 = 234
 DEPTH = 2.3            # source-sphere depth in node spacings
 M_OVER_N = 0.87
 
@@ -68,6 +68,31 @@ def build_B(b: np.ndarray, s: np.ndarray) -> np.ndarray:
     return B
 
 
+QR_ABOVE_N = int(os.environ.get("POLY_TEMPLATE_QR_ABOVE_N", "8000"))
+
+
+def pinv_gpu(Bt: torch.Tensor, N: int) -> np.ndarray:
+    """Pseudo-inverse of the template matrix on the GPU.  Up to QR_ABOVE_N nodes: torch.linalg.pinv (cusolver's
+    Jacobi SVD).  That routine cannot size its workspace for larger matrices (it worked at N = 7488 and failed
+    at N = 10590, a 31776 x 27651 matrix: CUSOLVER_STATUS_INVALID_VALUE in gesvdj_bufferSize), so those use
+    B+ = R^-1 Q^T from a QR factorisation.  The two are the same matrix here: B has full column rank, with a
+    condition number of about 1e7 at every N (the source depth follows the node spacing) and no singular value
+    under pinv's cut-off; measured difference 1e-10 (relative, Frobenius) for N = 234 ... 1872."""
+    Bg = Bt.cuda()
+    if N <= QR_ABOVE_N:
+        P = torch.linalg.pinv(Bg)
+        del Bg
+    else:
+        Q, R = torch.linalg.qr(Bg, mode="reduced")
+        del Bg
+        P = torch.linalg.solve_triangular(R, Q.mT, upper=True)
+        del Q, R
+    out = P.cpu().numpy()
+    del P
+    torch.cuda.empty_cache()
+    return out
+
+
 def make_template(N: int):
     """(b (N,3), s (M,3), B_inv) for a unit sphere with N boundary nodes; cached on disk."""
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -81,14 +106,23 @@ def make_template(N: int):
     s = fibonacci_sphere(M) * max(0.2, 1 - DEPTH * h)
     Bt = torch.as_tensor(build_B(b, s), dtype=torch.float64)
     cpu_only = os.environ.get("POLY_TEMPLATE_CPU") == "1"   # CPU SVD, nothing written (shared GPU / full disk)
-    if 1500 < N <= 3800 and torch.cuda.is_available() and not cpu_only:   # GPU SVD fits 8 GB up to N ~ 3800
-        B_inv = torch.linalg.pinv(Bt.cuda()).cpu().numpy()
-        torch.cuda.empty_cache()
+    gpu_max = int(os.environ.get("POLY_TEMPLATE_GPU_MAX_N", "3800"))   # GPU SVD fits 8 GB up to N ~ 3800; a size
+    # ratio of 8 at n0 = 234 needs N = 14976 (B is 14 GB in fp64): set this on a large card, the CPU SVD takes hours
+    if 1500 < N <= gpu_max and torch.cuda.is_available() and not cpu_only:
+        B_inv = pinv_gpu(Bt, N)
     else:
         B_inv = torch.linalg.pinv(Bt).numpy()
+    # every new template states how well it inverts B (a few hundred rows of B+ B - I)
+    rows = np.unique(np.linspace(0, B_inv.shape[0] - 1, 300).astype(int))
+    PB = B_inv[rows] @ Bt.numpy()
+    PB[np.arange(len(rows)), rows] -= 1.0
+    resid = float(np.abs(PB).max())
+    print(f"[template] N {N}: B {tuple(Bt.shape)}, |B+ B - I| <= {resid:.1e} on {len(rows)} rows", flush=True)
     del Bt
     if not cpu_only:
-        np.savez(f, b=b, s=s, B_inv=B_inv)
+        tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp.npz")      # concurrent jobs: never a half-written cache file
+        np.savez(tmp, b=b, s=s, B_inv=B_inv)
+        os.replace(tmp, f)
     return b, s, B_inv
 
 
