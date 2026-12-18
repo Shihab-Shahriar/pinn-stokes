@@ -14,6 +14,8 @@ Lambda = 1 is the monodisperse control.
 
     python src/poly/dataset.py --out data/poly_v1 --time-budget 7200          # training plan, resumable
     python src/poly/dataset.py --out data/poly_v1_test --plan test --seed0 777
+    python src/poly/dataset.py --out data/poly_paper_test --plan paper --seed0 2026 --lam-max 8 --max-rounds 5
+    python src/poly/dataset.py --out data/poly_v1_hi_train --plan train_hi --seed0 61208 --lam-min 4 --lam-max 8 --max-rounds 3
 
 Shards: <out>/<family>_<dist>_L<Lambda>_<param>_P<P>/shard_<k>.npz with pos (n,P,3), radii (n,P), M (n,6P,6P) fp32.
 """
@@ -116,6 +118,22 @@ def plan_train():
     return items
 
 
+def plan_train_hi():
+    """Training configurations at the size ratios the laptop cannot solve (6 and 8), and more at ratio 4, where
+    plan_train is thin (about 3,000 near pairs): with them the many-body training set covers every ratio of the
+    paper figure.  Same families and parameters as plan_train, at the particle counts of the held-out sets
+    (16 and 24).  A plan of its own, so that plan_train's item indices, which seed its configurations, stay as
+    they are; use a --seed0 other than the paper set's.  Needs a large GPU (slurm/gen_poly_train_hi.sbatch)."""
+    items = []
+    for lam in (4.0, 6.0, 8.0):
+        for dist, P in itertools.product(("bi", "cont"), (16, 24)):
+            for phi in (0.05, 0.1, 0.2):
+                items.append(("box", dist, lam, phi, P, 2))
+            for delta in (0.1, 0.3, 1.0):
+                items.append(("grown", dist, lam, delta, P, 1))
+    return items
+
+
 def plan_test():
     """Held-out accuracy protocol: random boxes at phi = 0.1 and 0.2, bidisperse and continuous, larger P."""
     items = []
@@ -137,6 +155,30 @@ def plan_hi():
     return items
 
 
+PAPER_P = 24
+
+
+def plan_paper():
+    """Held-out set of the paper's unequal-sphere figure: ONE protocol for every size ratio, so that the ratio is
+    the only thing that changes along the curve (plan_test / plan_hi differ in particle count, minimum gap and
+    resolution).  Random boxes at phi = 0.1 and 0.2 for ratios 1-8, and at 0.025, 0.05 and 0.15 as well for ratios
+    1, 2, 4 and 8; P = 24, bidisperse and continuous radii, default gap (0.1 small radii) and default resolution
+    (n0 = 234).  Two configurations per shard, so --max-rounds 5 gives ten per cell in separately resumable
+    pieces.  Ratios above 4 need a large GPU (slurm/gen_poly_paper_test.sbatch)."""
+    items = []
+    for lam in (1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0):
+        for dist in (("bi",) if lam == 1.0 else ("bi", "cont")):
+            for phi in (0.1, 0.2):
+                items.append(("box", dist, lam, phi, PAPER_P, 2))
+    # Added 2026-12-01 for the error-against-volume-fraction panel: three more volume fractions at the four size
+    # ratios drawn there.  Appended, never inserted: an item's position in this list seeds its configurations.
+    for lam in (1.0, 2.0, 4.0, 8.0):
+        for dist in (("bi",) if lam == 1.0 else ("bi", "cont")):
+            for phi in (0.025, 0.05, 0.15):
+                items.append(("box", dist, lam, phi, PAPER_P, 2))
+    return items
+
+
 def item_dir(out: Path, it) -> Path:
     fam, dist, lam, par, P, _ = it
     return out / f"{fam}_{dist}_L{lam:g}_{par:g}_P{P}"
@@ -145,22 +187,25 @@ def item_dir(out: Path, it) -> Path:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=Path("data/poly_v1"))
-    ap.add_argument("--plan", choices=["train", "test", "hi"], default="train")
+    ap.add_argument("--plan", choices=["train", "train_hi", "test", "hi", "paper"], default="train")
     ap.add_argument("--seed0", type=int, default=20261122)
     ap.add_argument("--n0", type=int, default=234)
     ap.add_argument("--time-budget", type=float, default=None)
     ap.add_argument("--max-rounds", type=int, default=1)
     ap.add_argument("--lam-max", type=float, default=4.0)
+    ap.add_argument("--lam-min", type=float, default=1.0, help="with --lam-max: only the plan items in this ratio range")
     ap.add_argument("--gap", type=float, default=GAP, help="minimum surface gap of the box family, in units of the smaller radius")
     ap.add_argument("--mem-budget-gb", type=float, default=3.0)
     args = ap.parse_args()
     import torch
     from src.poly.mfs_het import HetMFS
-    items = [it for it in dict(train=plan_train, test=plan_test, hi=plan_hi)[args.plan]() if it[2] <= args.lam_max]
+    plans = dict(train=plan_train, train_hi=plan_train_hi, test=plan_test, hi=plan_hi, paper=plan_paper)
+    # (index in the whole plan, item): the index seeds the item, so a ratio range gives the same configurations
+    items = [(k, it) for k, it in enumerate(plans[args.plan]()) if args.lam_min <= it[2] <= args.lam_max]
     mfs = HetMFS(n0=args.n0, a_max=args.lam_max, backend="triton32", mem_budget_gb=args.mem_budget_gb)
     t0 = time.time()
     for rnd in range(args.max_rounds):
-        for k, it in enumerate(items):
+        for k, it in items:
             fam, dist, lam, par, P, n = it
             d = item_dir(args.out, it)
             f = d / f"shard_{rnd:04d}.npz"

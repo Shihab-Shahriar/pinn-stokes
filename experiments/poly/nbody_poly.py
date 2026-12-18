@@ -2,6 +2,7 @@
 """Polydisperse n-body pair correction: cache -> train -> eval (src/poly/nbody.py, data from src/poly/dataset.py).
 
     python experiments/poly/nbody_poly.py cache --data data/poly_v1 --two-body experiments/runs_poly/2b_L4_h64x3
+    python experiments/poly/nbody_poly.py cache --data data/poly_v1 data/poly_v1_hi_train --two-body ... --out ...
     python experiments/poly/nbody_poly.py train --cache data/poly_v1_cache.npz --name sat13 --channels sat1 sat3
     python experiments/poly/nbody_poly.py eval  --data data/poly_v1_test --two-body ... --models sat13 ...
 
@@ -17,6 +18,7 @@ eval:  dense operators RPY / two-body / two-body + n-body against the MFS matrix
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import sys
@@ -58,7 +60,7 @@ def cmd_cache(args):
     tb = load_two_body(args.two_body)
     Xs, Ys, cfg, lam, fam = [], [], [], [], []
     t0 = time.time()
-    for c, (meta, pos, a, M) in enumerate(iter_configs(args.data)):
+    for c, (meta, pos, a, M) in enumerate(itertools.chain.from_iterable(iter_configs(d) for d in args.data)):
         pos, a = torch.as_tensor(pos, dtype=torch.float64, device=dev), torch.as_tensor(a, dtype=torch.float64, device=dev)
         P = len(a)
         Mt = torch.as_tensor(M, dtype=torch.float64, device=dev).reshape(P, 6, P, 6)
@@ -198,7 +200,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cache")
-    c.add_argument("--data", type=Path, default=Path("data/poly_v1"))
+    c.add_argument("--data", type=Path, nargs="+", default=[Path("data/poly_v1")], help="one or more datasets")
     c.add_argument("--two-body", type=Path, required=True)
     c.add_argument("--out", type=Path, default=Path("data/poly_v1_cache.npz"))
     c.add_argument("--centre-bands", action="store_true")
