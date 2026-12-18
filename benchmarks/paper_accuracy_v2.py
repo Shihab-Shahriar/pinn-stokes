@@ -206,7 +206,8 @@ def cases(exp: str, Ns=None, phis=None, seeds=None) -> list[dict]:
             for phi in PHIS:
                 for run in range(NUM_REPEATS):
                     out.append({"exp": exp, "N": int(N), "phi": float(phi), "seed": BASE_SEED + run})
-    elif exp in ("fig4", "fig4g"):  # fig4g = same grid/seeds/configs, uniform gravity forcing
+    elif exp in ("fig4", "fig4g", "fig4f"):  # same grid/seeds/configs; fig4g uniform gravity, fig4f fig4's random
+        # forces with the torques zeroed (torque-free random forcing: the loading every baseline, HIGNN included, can take)
         for v_idx, phi in enumerate(PHIS):
             for p_idx, N in enumerate(FIG4_N):
                 for run in range(FIG4_REPEATS.get(int(N), NUM_REPEATS)):
@@ -227,8 +228,11 @@ def cases(exp: str, Ns=None, phis=None, seeds=None) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- truth
+EXP_FORCING = {"fig4g": "gravity", "fig4f": "rforce"}
+
+
 def truth_path(N: int, phi: float, seed: int, forcing: str = "random") -> Path:
-    suffix = {"random": "", "gravity": "_grav"}[forcing]
+    suffix = {"random": "", "gravity": "_grav", "rforce": "_rforce"}[forcing]
     return TRUTH_DIR / f"uniform_N{N}_phi{phi:g}_seed{seed}{suffix}.npz"
 
 
@@ -239,15 +243,16 @@ def load_case(case: dict, generate: bool = False):
         df = pd.read_csv(f"tmp/reference_sphere_{delta}.csv", float_precision="high")
         return (df[CONFIG_COLS].values.astype(np.float64), df[FORCE_COLS].values.astype(np.float64),
                 df[VEL_COLS].values.astype(np.float64))
-    forcing = "gravity" if case["exp"] == "fig4g" else "random"
+    forcing = EXP_FORCING.get(case["exp"], "random")
     p = truth_path(case["N"], case["phi"], case["seed"], forcing)
     if p.exists():
         d = np.load(p)
         return d["config"], d["forces"], d["velocity"]
     if not generate:
         raise FileNotFoundError(f"truth missing: {p} (run with --truth-only on a GPU box first)")
-    if forcing == "gravity":
-        raise RuntimeError("fig4g truths come from benchmarks/broms_truth.py --forcing gravity")
+    if forcing in ("gravity", "rforce"):
+        raise RuntimeError(f"{case['exp']} truths come from benchmarks/broms_truth.py --forcing gravity or "
+                           f"benchmarks/sd_gravity_truth.py --forcing {forcing}")
     if case["N"] > 300:  # the GS solver's L_cut=25 truncates the Oseen sum once boxes outgrow it
         raise RuntimeError(f"N={case['N']} truths come from benchmarks/broms_truth.py (widebvh MFS, "
                            "no L_cut), not the truncated GS solver")
@@ -794,7 +799,7 @@ def _figures_fig4g(df: pd.DataFrame, plt):
 # ----------------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--exp", nargs="+", default=["fig3"], choices=["fig3", "fig4", "fig4g", "cluster"])
+    ap.add_argument("--exp", nargs="+", default=["fig3"], choices=["fig3", "fig4", "fig4g", "fig4f", "cluster"])
     ap.add_argument("--N", type=int, nargs="+", default=None, help="restrict N (fig3 default 200 300; fig4 the paper list)")
     ap.add_argument("--phis", type=float, nargs="+", default=None)
     ap.add_argument("--seeds", type=int, nargs="+", default=None)
@@ -835,11 +840,13 @@ def main():
         return
 
     all_cases = [c for e in args.exp for c in cases(e, args.N, args.phis, args.seeds)]
-    # fig4g truths exist only where they were generated (4 plotted phis; N >= 20000 at phi 0.1 only): drop the rest
+    # fig4g/fig4f truths exist only where they were generated (fig4g: 4 plotted phis, N >= 20000 at phi 0.1 only;
+    # fig4f: N = 200): drop the rest
     n_all = len(all_cases)
-    all_cases = [c for c in all_cases if c["exp"] != "fig4g" or truth_path(c["N"], c["phi"], c["seed"], "gravity").exists()]
+    all_cases = [c for c in all_cases if c["exp"] not in EXP_FORCING
+                 or truth_path(c["N"], c["phi"], c["seed"], EXP_FORCING[c["exp"]]).exists()]
     if len(all_cases) < n_all:
-        print(f"[cases] dropped {n_all - len(all_cases)} fig4g cells with no gravity truth file")
+        print(f"[cases] dropped {n_all - len(all_cases)} fig4g/fig4f cells with no truth file")
     print(f"[cases] {len(all_cases)} configurations: " + ", ".join(f"{e}:{sum(c['exp'] == e for c in all_cases)}" for e in args.exp))
     out_csv = args.csv or MAIN_CSV
     assert args.truth_dir is None or args.csv is not None, "--truth-dir needs --csv: never mix truths in the main CSV"

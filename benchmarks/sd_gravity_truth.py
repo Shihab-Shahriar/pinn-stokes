@@ -17,6 +17,11 @@ Truths land in the harness cache (tmp/nbody_moments_truth/uniform_N{N}_phi{phi:g
     python benchmarks/sd_gravity_truth.py --validate --dry-run  # seams only
     python benchmarks/sd_gravity_truth.py --backend torch64     # exact fp64 operator (needs > 8 GB VRAM at N=200 Xfine)
 
+`--forcing rforce` solves torque-free random forcing (`fig4f`, Fig 5a): the forces of the cached random-forcing truth
+of the same cell with the torques zeroed, on the same configuration (the loading HIGNN can take):
+
+    python -u benchmarks/sd_gravity_truth.py --forcing rforce --clouds fine --validate --phis 0.025 0.05 0.075 0.1 0.125 0.15 0.175 0.2
+
 `--forcing random` fills random-forcing (`fig4`) cells the cluster never solved (the linear-x Fig 4 fill-in,
 N = 400..900): configuration + forces from `broms_truth.make_case` (bit-identical to the legacy generator's draws),
 gated on re-solving cached Broms random truths at N = 500 / 1000 (VALIDATE_PICKS_RANDOM). Too slow on the 4060 for
@@ -107,7 +112,7 @@ def validate(args, solver) -> float:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--N", type=int, nargs="+", default=DEFAULT_N)
-    ap.add_argument("--forcing", choices=["gravity", "random"], default="gravity")
+    ap.add_argument("--forcing", choices=["gravity", "random", "rforce"], default="gravity")
     ap.add_argument("--phis", type=float, nargs="+", default=None, help="default: every phi with a missing gravity truth")
     ap.add_argument("--seeds", type=int, nargs="+", default=None)
     ap.add_argument("--clouds", default="Xfine", choices=["coarse", "medium", "fine", "Xfine"])
@@ -128,7 +133,8 @@ def main() -> None:
         assert worst < args.seam_tol, f"seam {worst:.3e} >= {args.seam_tol:g}: not generating truths with this solver"
 
     todo = []
-    for c in cases("fig4g" if args.forcing == "gravity" else "fig4", Ns=args.N, phis=args.phis, seeds=args.seeds):
+    for c in cases({"gravity": "fig4g", "rforce": "fig4f"}.get(args.forcing, "fig4"), Ns=args.N, phis=args.phis,
+                   seeds=args.seeds):
         out = truth_path(c["N"], c["phi"], c["seed"], args.forcing)
         src = truth_path(c["N"], c["phi"], c["seed"], "random")
         if out.exists():
@@ -147,6 +153,11 @@ def main() -> None:
             from benchmarks.broms_truth import make_case
             config, forces = make_case(c["N"], c["phi"], c["seed"])
             src = None  # provenance: md5 of benchmarks/cluster.py
+        elif args.forcing == "rforce":
+            d = np.load(src)
+            config = np.array(d["config"], dtype=np.float64)
+            forces = np.array(d["forces"], dtype=np.float64)
+            forces[:, 3:] = 0.0
         else:
             config = np.array(np.load(src)["config"], dtype=np.float64)
             forces = np.tile(GRAVITY_FT, (config.shape[0], 1))

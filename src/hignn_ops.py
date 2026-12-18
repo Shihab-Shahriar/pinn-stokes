@@ -237,7 +237,7 @@ class HignnMob:
 
 # ------------------------------------------------------------------ CLI
 def truth_file(N: int, phi: float, seed: int, forcing: str = "gravity") -> Path:
-    suffix = {"random": "", "gravity": "_grav"}[forcing]
+    suffix = {"random": "", "gravity": "_grav", "rforce": "_rforce"}[forcing]
     return ROOT / "tmp" / "nbody_moments_truth" / f"uniform_N{N}_phi{phi:g}_seed{seed}{suffix}.npz"
 
 
