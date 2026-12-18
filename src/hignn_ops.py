@@ -15,7 +15,10 @@ baseline can be scored on this repo's truth cache without their C++/Kokkos/MPI b
           with "~" = centre distance < eps3 (5.0 in their scripts; an inference-time choice, not stored
           with the weights). Weights python/Saved_Model/Unbounded_try1/HIGNN_nn_{2body,3body,self}.pkl
           (plain nn.Sequential pickles; the 2-body one is bit-identical to nn/two_body_unbounded.pkl, so
-          this is the consistent model their gravity_field.py runs).
+          this is the consistent model their gravity_field.py runs). Their other shipped set,
+          python/Saved_Model/Unbounded/ (same 2-body net, different 3-body and self nets, pickled inside their
+          wrapper classes), is more accurate at eps3 = 7 on every Fig 5 configuration (tmp/hignn_audit_2026-11-23/):
+          the paper's HIGNN baseline since 2026-11-25 (harness op HIGNN_full_u7).
 
 HIGNN is translational-only and torque-free: radius a = 1, mu = 1, self mobility = I, i.e. velocities in
 units of F/(6 pi mu a) (divided out here). Torques in the input are ignored and the returned angular
@@ -52,11 +55,33 @@ def weight_path(key: str, root=None) -> Path:
     return Path(root or HIGNN_ROOT) / WEIGHTS[key]
 
 
+def _enable_wrapper_unpickling():
+    """Saved_Model/Unbounded/ pickles their wrapper classes (Two_body_net_Hmatrix, Three_body_net, Two_body_self_net):
+    unpickling needs their python/ dir importable, and that module imports torch_scatter at top level (only used in
+    forward, which we never call), so a stub stands in when the real package does not import (absent, or built
+    against another torch, as on the laptop)."""
+    import sys
+    import types
+    pydir = str(HIGNN_ROOT / "python")
+    if pydir not in sys.path:
+        sys.path.append(pydir)                       # appended, so it cannot shadow this repo's modules
+    try:
+        import torch_scatter  # noqa: F401
+    except (ImportError, OSError):
+        sys.modules["torch_scatter"] = types.SimpleNamespace(scatter=None)
+
+
 def load_sequential(path) -> torch.nn.Sequential:
-    """One of their pickled nn.Sequential MLPs (torch.nn globals only): float32, eval, frozen."""
+    """One of their pickled MLPs: float32, eval, frozen. Unbounded_try1/ holds plain nn.Sequential pickles;
+    Unbounded/ wraps each in one of their classes, whose `.net` is the nn.Sequential."""
     path = Path(path)
     assert path.exists(), f"HIGNN weights not found: {path} (set HIGNN_ROOT to the hignn checkout)"
-    net = torch.load(path, map_location="cpu", weights_only=False)
+    try:
+        net = torch.load(path, map_location="cpu", weights_only=False)
+    except ModuleNotFoundError:
+        _enable_wrapper_unpickling()
+        net = torch.load(path, map_location="cpu", weights_only=False)
+    net = getattr(net, "net", net)
     assert isinstance(net, torch.nn.Sequential), (path, type(net))
     return net.float().eval().requires_grad_(False)
 

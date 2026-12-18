@@ -90,6 +90,9 @@ MODELS = {
     "hignn_2b": str(HIGNN_ROOT / "python/Saved_Model/Unbounded_try1/HIGNN_nn_2body.pkl"),
     "hignn_3b": str(HIGNN_ROOT / "python/Saved_Model/Unbounded_try1/HIGNN_nn_3body.pkl"),
     "hignn_self": str(HIGNN_ROOT / "python/Saved_Model/Unbounded_try1/HIGNN_nn_self.pkl"),
+    # their other shipped set (same 2-body net, wrapped pickles): the paper's HIGNN since 2026-11-25, at eps3 = 7
+    "hignn_3b_unb": str(HIGNN_ROOT / "python/Saved_Model/Unbounded/HIGNN_nn_3body.pkl"),
+    "hignn_self_unb": str(HIGNN_ROOT / "python/Saved_Model/Unbounded/HIGNN_nn_self.pkl"),
 }
 PHIS = [0.025, 0.05, 0.075, 0.1, 0.125, 0.15, 0.175, 0.2]
 FIG3_N = [200, 300]
@@ -134,18 +137,20 @@ DIAG_OPS = {"M_mom_v2_kinf_rc8_pc8_diag": ("mom_v2_kinf_rc8_pc8", "diag_v2_pc8")
             "M_mom_v3_2bx_diag": ("mom_v3_2bx", "diag_2bx"),
             "M_mom_v3_2bx_diag_pc6": ("mom_v3_2bx", "diag_2bx"),
             "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32"),
-            "M_mom_v3_t32_diag_pc6": ("mom_v3_t32", "diag_t32")}
+            "M_mom_v3_t32_diag_pc6": ("mom_v3_t32", "diag_t32"),
+            "M_mom_v3_t32_diag_pc7": ("mom_v3_t32", "diag_t32")}
 # ops whose two-body base is not the published net: op -> MODELS key of the 2b net (the n-body labels of the
 # _2bx models are residuals relative to it, so pair and base must match)
 TWO_BODY_FOR = {"M_2b_sw8_2bx": "2bx",
                 "M_3b_sw8_2bx": "2bx", "M_3b_sw8_2bx_tc6": "2bx", "M_3b_sw8_2bx_full": "2bx",
                 "M_mom_v3_2bx": "2bx", "M_mom_v3_2bx_diag": "2bx", "M_mom_v3_2bx_diag_pc6": "2bx",
                 "M_2b_sw8_t32": "2b_t32", "M_3b_sw8_t32": "2b_t32", "M_mom_v3_t32": "2b_t32",
-                "M_mom_v3_t32_diag": "2b_t32", "M_mom_v3_t32_diag_pc6": "2b_t32"}
+                "M_mom_v3_t32_diag": "2b_t32", "M_mom_v3_t32_diag_pc6": "2b_t32", "M_mom_v3_t32_diag_pc7": "2b_t32"}
 # ops that gate the pair correction below the model's trained pair_cutoff: op -> gate. Only the off-diagonal pair
 # correction is gated; the 2b NN, neighbour selection and diagonal keep the model's ranges (8), as in
 # two_suspensions_1M.py --near-op moments-v3-pc6 (a timing variant, not a trained operating point).
-PAIR_GATE = {"M_mom_v3_nb8lin_tr2_pc8c_diag_pc6": 6.0, "M_mom_v3_2bx_diag_pc6": 6.0, "M_mom_v3_t32_diag_pc6": 6.0}
+PAIR_GATE = {"M_mom_v3_nb8lin_tr2_pc8c_diag_pc6": 6.0, "M_mom_v3_2bx_diag_pc6": 6.0, "M_mom_v3_t32_diag_pc6": 6.0,
+             "M_mom_v3_t32_diag_pc7": 7.0}   # pc7: Fig 5's "NeMO, cutoff 7", matched to HIGNN's three-body cutoff
 PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summations",
                 "M_2b_sw8": "NeMO 2-body (2b NN to d=8)", "M_3b_sw8": "NeMO 3-body summations (2b NN to d=8, triplets <= 6)", "M_nbody_b1": "NeMO n-body (b1)",
                 "M_nbody_gpu": "NeMO n-body (GPU, Fig 4)", "mfs_coarse": "MFS coarse",
@@ -174,6 +179,7 @@ PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summ
                 "M_mom_v3_t32": "moments v3 on the exact-label 2b MLP (no diag)",
                 "M_mom_v3_t32_diag": "NeMO v3 on the exact-label 2b MLP (pair + diag retrained) = current NeMO",
                 "M_mom_v3_t32_diag_pc6": "current NeMO, pair correction gated at d <= 6 (pc6 timing variant)",
+                "M_mom_v3_t32_diag_pc7": "current NeMO, pair correction gated at d <= 7 (Fig 5 cutoff-7 variant)",
                 "M_mom_gpu_v3_t32_diag": "current NeMO (GPU, fp32 MLP)",
                 "M_mom_gpu_v3_t32_diag_fp16": "current NeMO (GPU, fp16 many-body MLPs = the timed configuration)",
                 "M_mom_gpu_pc8c_diag": "NeMO (moments pc8c + diag, GPU)",
@@ -182,6 +188,7 @@ PAPER_LABELS = {"M_rpy": "RPY", "M_2b": "NeMO 2-body", "M_3b": "NeMO 3-body summ
                 "M_rpy_gpu": "RPY (GPU, all pairs; M_rpy beyond the CPU op's reach)",
                 "HIGNN_2b": "HIGNN 2-body (their engine's kernel, dense)",
                 "HIGNN_full": "HIGNN 2-body + 3-body + self",
+                "HIGNN_full_u7": "HIGNN 2-body + 3-body + self, Unbounded/ weights, cutoff 7 (paper baseline)",
                 "SD": "Stokesian Dynamics (FTS far field + pairwise lubrication)",
                 "SD_Minf": "Stokesian Dynamics far field only (FTS multipole, no lubrication)"}
 OP_ORDER = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nbody_gpu", "M_nbody_b1_v2", "M_mom_old",
@@ -192,9 +199,10 @@ OP_ORDER = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nb
             "M_2b_sw8_2bx", "M_3b_sw8_2bx", "M_3b_sw8_2bx_tc6", "M_3b_sw8_2bx_full",
             "M_mom_v3_2bx", "M_mom_v3_2bx_diag", "M_mom_v3_2bx_diag_pc6",
             "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6",
+            "M_mom_v3_t32_diag_pc7",
             "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16", "M_mom_gpu_v3_2bx_diag",
             "M_mom_gpu_v3_t32_diag", "M_mom_gpu_v3_t32_diag_fp16", "M_rpy_gpu",
-            "HIGNN_2b", "HIGNN_full", "SD", "SD_Minf", "mfs_coarse"]
+            "HIGNN_2b", "HIGNN_full", "HIGNN_full_u7", "SD", "SD_Minf", "mfs_coarse"]
 
 
 # ----------------------------------------------------------------------------- cases
@@ -392,6 +400,9 @@ def build_op(name: str):
         from src.hignn_ops import HignnMob
         return HignnMob(MODELS["hignn_2b"], MODELS["hignn_3b"], MODELS["hignn_self"],
                         variant="2b" if name == "HIGNN_2b" else "full", eps3=5.0)
+    if name == "HIGNN_full_u7":  # their Unbounded/ 3-body + self nets at cutoff 7 (tmp/hignn_audit_2026-11-23/)
+        from src.hignn_ops import HignnMob
+        return HignnMob(MODELS["hignn_2b"], MODELS["hignn_3b_unb"], MODELS["hignn_self_unb"], variant="full", eps3=7.0)
     raise KeyError(name)
 
 
@@ -464,10 +475,11 @@ CPU_OPS = ["M_rpy", "M_2b", "M_3b", "M_2b_sw8", "M_3b_sw8", "M_nbody_b1", "M_nbo
            "M_mom_v2_kinf_rc8_pc8c", "M_mom_v2_kinf_rc8_pc8c_diag",
            "M_mom_v3_nb8lin_tr2_pc8c", "M_mom_v3_nb8lin_tr2_pc8c_diag", "M_mom_v3_nb8lin_tr2_pc8c_diag_pc6",
            "M_2b_sw8_2bx", "M_3b_sw8_2bx", "M_mom_v3_2bx", "M_mom_v3_2bx_diag", "M_mom_v3_2bx_diag_pc6",
-           "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6"]
+           "M_2b_sw8_t32", "M_3b_sw8_t32", "M_mom_v3_t32", "M_mom_v3_t32_diag", "M_mom_v3_t32_diag_pc6",
+           "M_mom_v3_t32_diag_pc7"]
 GPU_OPS = ["mfs_coarse", "M_nbody_gpu", "M_mom_gpu_pc8c_diag", "M_mom_gpu_v3_diag", "M_mom_gpu_v3_diag_fp16",
            "M_mom_gpu_v3_2bx_diag", "M_mom_gpu_v3_t32_diag", "M_mom_gpu_v3_t32_diag_fp16", "M_rpy_gpu",
-           "HIGNN_2b", "HIGNN_full"]
+           "HIGNN_2b", "HIGNN_full", "HIGNN_full_u7"]
 OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_3b_sw8_2bx": ("3b_2bx", "2bx"), "M_3b_sw8_2bx_tc6": ("3b_2bx", "2bx"),
             "M_3b_sw8_2bx_full": ("3b_2bx", "2bx"), "M_nbody_b1": "b1", "M_nbody_b1_v2": "b1_v2", "M_mom_old": "mom_old",
             "M_mom_v2_k10_rc6": "mom_v2_k10_rc6", "M_mom_v2_kinf_rc6": "mom_v2_kinf_rc6",
@@ -483,8 +495,10 @@ OP_MODEL = {"M_3b": "3b", "M_3b_sw8": "3b", "M_3b_sw8_2bx": ("3b_2bx", "2bx"), "
             "M_2b_sw8_t32": "2b_t32", "M_3b_sw8_t32": ("3b_t32", "2b_t32"), "M_mom_v3_t32": ("mom_v3_t32", "2b_t32"),
             "M_mom_v3_t32_diag": ("mom_v3_t32", "diag_t32", "2b_t32"),
             "M_mom_v3_t32_diag_pc6": ("mom_v3_t32", "diag_t32", "2b_t32"),
+            "M_mom_v3_t32_diag_pc7": ("mom_v3_t32", "diag_t32", "2b_t32"),
             "M_nbody_gpu": "gpu_wt",
-            "HIGNN_2b": "hignn_2b", "HIGNN_full": ("hignn_2b", "hignn_3b", "hignn_self")}
+            "HIGNN_2b": "hignn_2b", "HIGNN_full": ("hignn_2b", "hignn_3b", "hignn_self"),
+            "HIGNN_full_u7": ("hignn_2b", "hignn_3b_unb", "hignn_self_unb")}
 
 
 def available(names: list[str]) -> list[str]:
