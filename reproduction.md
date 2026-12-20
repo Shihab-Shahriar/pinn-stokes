@@ -382,7 +382,37 @@ The MFS-vs-Durlofsky floor is 0.16 %. The collinear-chain error swings by ~5× b
 (the chain family is 1 % of the pairs); the current stack is back at the v2 pc8c level, and the previous v3 stack was a
 good draw here.
 
-**History (2026-09-05):** the original pc8 models regressed here by ~1.3 % — the correction
+**Root cause and fix (2026-12-19).** The swings were not training noise on the collinear manifold. At spacing exactly
+4.0 every next-nearest pair (d = 8.0, the last corrected distance) has a sphere exactly at its midpoint, where the
+neighbour's direction is undefined. `band_moments` gave it the zero vector, so the row had v_a = 0 and a Q_a of trace
+−1: no training row looks like that (of the 7.26 M pc8c pairs with d ≥ 4, none has a neighbour at the midpoint; the
+closest is 3e-4 away), and the predicted block was arbitrary. Evidence, on the MLP-2b stack of 2026-11-15 (v3 t32 +
+diag), which had drawn 1.27 % vs MFS and 1.36 % vs Durlofsky:
+
+- the whole offset came from the d = 8.0 pairs (−0.0230 on the centre sphere's speed in Stokes units, exact residual
+  −0.0003); moving the middle sphere of one such pair 1e-6 off the midpoint changed its block by 17–70×;
+- with every sphere displaced by 1e-5 the same model gives 0.05–0.14 % (8 seeds), and so does every other moments
+  stack (0.03–0.14 %; the pre-chain pc8 models 0.23–0.31 %);
+- at spacing 4.001 the error is 0.03 % (the pairs leave the cutoff).
+
+Since 2026-12-19 a neighbour within 1e-6 of the midpoint takes the pair axis, towards the source
+(`src/nbody_moments.py` `band_moments`, both moment paths of `src/gpu_nbody_moments.py`,
+`tests/test_nbody_moments.py::test_neighbour_at_midpoint_takes_pair_axis`). No model was retrained; random and
+jittered configurations are unaffected. The figure and CSV are regenerated with it:
+
+| stack | vs MFS (max / mean) | vs Durlofsky (max) |
+|---|---|---|
+| **MLP 2b + v3 t32 + diag (current, the figure)** | **0.099 / 0.078** | **0.25** |
+| 2-body only | 0.036 / 0.032 | |
+
+Two limits of the rule. The GPU operator's near-pair search is strict (d < 8; the CPU operators use d ≤ 8), so at
+spacing exactly 4.0 it leaves the d = 8.0 pairs to RPY and gives 0.03 %; this figure is the CPU operator. And in fp32
+a chain in general position has its middle spheres ~1e-6 off the midpoints by rounding, so they get a
+rounding-determined direction rather than the axis (0.10 % either way: every unit direction gives a small block; a
+zero first moment with an axial Q_a does not, 1.13 %). The encoding still has a direction-dependent limit at the
+midpoint; removing it (first- and second-moment weights that vanish there) needs a retrain and was not done.
+
+**History (2026-09-05; the diagnosis below is superseded by the 2026-12-19 entry above):** the original pc8 models regressed here by ~1.3 % — the correction
 predicted for the next-nearest pairs at d = 8.0 was spurious, an unconstrained error cliff on
 the exactly-collinear manifold, which the uniform/grown/lattice training families never sample
 (a 3-sphere probe shows the error collapsing from 0.9 % to 0.28 % under a 0.02-radius transverse

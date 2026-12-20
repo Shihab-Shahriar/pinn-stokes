@@ -40,6 +40,16 @@ Conventions (shared by training and inference; see plan / report):
     than 8 from the midpoint that do influence the label.
   * Padded neighbour slots must be masked: a zero neighbour coincides with the
     target, which is |s_vec|/2 from the midpoint and would otherwise be counted.
+  * Neighbour at the midpoint: its direction is undefined.  ``r / max(|r|, eps)``
+    gave the zero vector there, hence v_a = 0 and a Q_a of trace -1: a row that no
+    real neighbourhood produces and no model was trained on, so the predicted block
+    was arbitrary (the 15-sphere chain at spacing 4 has such a neighbour in every
+    pair at d = 8; its drag error ranged from 0.05 % to 1.5 % between retrains,
+    against 0.05-0.14 % with every sphere displaced by 1e-5).  Since 2026-12-19 a
+    neighbour within eps of the midpoint takes the direction ``s_vec / |s_vec|``:
+    a unit vector, as for every other neighbour, and the only one that keeps the
+    axial symmetry of the configuration.  The sign changes only the v-odd TR
+    bases; ``gpu_nbody_moments`` uses the same convention (pairs with t < s).
 
 Model input row (``X_DIM`` = 7 + 13 * NB = 111 columns):
   [0:3]          s_vec
@@ -156,6 +166,10 @@ def band_moments(s_vec: Tensor, nbr: Tensor, mask: Tensor) -> Tuple[Tensor, Tens
     r = nbr - 0.5 * s_vec.unsqueeze(1)                       # [P,K,3] from midpoint
     rn = torch.sqrt((r * r).sum(-1))                          # [P,K]
     rh = r / rn.clamp_min(_eps()).unsqueeze(-1)               # [P,K,3]
+    # A neighbour at the midpoint itself has no direction (equally spaced collinear spheres, exact
+    # lattices).  It takes the pair axis, towards the source: see "Neighbour at the midpoint" above.
+    axis = s_vec / torch.sqrt((s_vec * s_vec).sum(-1, keepdim=True)).clamp_min(_eps())
+    rh = torch.where((rn < _eps()).unsqueeze(-1), axis.unsqueeze(1).expand_as(rh), rh)
     W = band_weights(rn) * mask.unsqueeze(-1)                 # [P,K,NB]
     s = W.sum(1)                                              # [P,NB]
     v = torch.einsum('pka,pki->pai', [W, rh])                 # [P,NB,3]

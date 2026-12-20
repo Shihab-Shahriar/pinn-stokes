@@ -84,6 +84,23 @@ def test_band_counts_sum_to_neighbour_count():
     assert torch.allclose(Q.diagonal(dim1=-2, dim2=-1).sum(-1), torch.zeros(P, 8, dtype=DT), atol=1e-12)
 
 
+def test_neighbour_at_midpoint_takes_pair_axis():
+    """A neighbour exactly at the pair midpoint has no direction; it takes the pair axis (towards the source), so its
+    row equals that of a neighbour just off the midpoint along the axis, and Q stays traceless.  Before 2026-12-19
+    the direction was the zero vector (Q of trace -1), a row no model was trained on (15-sphere chain, spacing 4)."""
+    s_vec = np.array([[8.0, 0.0, 0.0], [0.0, 3.0, 4.0]])
+    far = np.array([5.0, 1.0, -2.0])
+    out = []
+    for off in (0.0, 1e-3):
+        nbr = np.stack([np.stack([0.5 * sv + off * sv / np.linalg.norm(sv), far]) for sv in s_vec])
+        out.append(nbm.band_moments(*to_t(s_vec, nbr, np.ones((2, 2)))))
+    for at_mid, near_mid in zip(*out):
+        assert torch.allclose(at_mid, near_mid, atol=1e-12)
+    s, v, Q = out[0]
+    assert torch.allclose(Q.diagonal(dim1=-2, dim2=-1).sum(-1), torch.zeros(2, 8, dtype=DT), atol=1e-12)
+    assert torch.allclose(v[:, 0], torch.as_tensor(s_vec / np.linalg.norm(s_vec, axis=1, keepdims=True), dtype=DT), atol=1e-12)
+
+
 # ----------------------------------------------------------------------------- 2. numpy oracle
 def test_matches_numpy_reference():
     rng = np.random.default_rng(2)

@@ -169,6 +169,8 @@ def accumulate_pair_moments_kernel(
     t = t_idx[tid]
     s = s_idx[tid]
     acc = mat810(0.0)
+    # direction given to a neighbour at the midpoint itself (nbody_moments.band_moments)
+    axis = wp.normalize(positions[s] - positions[t])
     neighbors = wp.hash_grid_query(grid, m, radius)
     for index in neighbors:
         if index != t and index != s:
@@ -176,7 +178,9 @@ def accumulate_pair_moments_kernel(
             r2 = wp.length_sq(d)
             if r2 <= radius_sq:
                 rn = wp.sqrt(r2)
-                rh = d / wp.max(rn, 1.0e-6)
+                rh = axis
+                if rn >= 1.0e-6:
+                    rh = d / rn
                 tt = wp.clamp(rn - 0.5, 0.0, 7.0)
                 a0 = wp.min(int(wp.floor(tt)), 6)
                 f = tt - float(a0)
@@ -579,10 +583,14 @@ def _unordered_pairs(t_idx: torch.Tensor, s_idx: torch.Tensor) -> Tuple[torch.Te
 # ---------------------------------------------------------------------------
 # Compiled torch kernels
 # ---------------------------------------------------------------------------
-def _edge_base_values(rel: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Per-edge (r_norm, [1, rh(3), rh rh^T upper(6)]) shared by both band paths."""
+def _edge_base_values(rel: torch.Tensor, axis: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Per-edge (r_norm, [1, rh(3), rh rh^T upper(6)]) shared by both band paths.
+    ``axis`` (pair path only): per-edge unit pair axis s - t, the direction given to a
+    neighbour at the midpoint itself (nbody_moments.band_moments)."""
     rn = torch.linalg.norm(rel, dim=1)
     rh = rel / rn.clamp_min(1e-6).unsqueeze(1)   # EPS matches nbody_moments._eps
+    if axis is not None:
+        rh = torch.where((rn < 1e-6).unsqueeze(1), axis, rh)
     x, y, z = rh.unbind(1)
     base = torch.stack(
         [torch.ones_like(rn), x, y, z, x * x, x * y, x * z, y * y, y * z, z * z], 1)
@@ -616,7 +624,8 @@ class _PairScatterKernel(torch.nn.Module):
         mid = 0.5 * (pos[t_c] + pos[s_c])                 # (P, 3)
         ep = edge_pair.to(torch.int64)
         rel = pos[edge_nbr] - mid[ep]
-        rn, base = _edge_base_values(rel)
+        axis = torch.nn.functional.normalize(pos[s_c] - pos[t_c], dim=1)
+        rn, base = _edge_base_values(rel, axis[ep])
         # Pair bands: unit width, centres 0.5..7.5, ends saturating.
         a0, f = _tent_bands((rn - 0.5).clamp(0.0, 7.0))
         idx0 = ep * 8 + a0
