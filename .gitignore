@@ -38,3 +38,15 @@ extern/widebvh/build*/
 !extern/widebvh/**/*.txt
 # derived from data/poly_v1 by experiments/poly/nbody_poly.py cache (279 MB, over the GitHub file limit)
 data/poly_v1_cache*.npz
+# unequal-sphere training sets and superseded test sets (seeded: src/poly/dataset.py, slurm/gen_poly.sbatch) and
+# the feature caches derived from them; the held-out set data/poly_n200_test is tracked
+data/poly_v1_hi_train/
+data/poly_v2_train/
+data/poly_paper_test*/
+data/poly_cache_*.npz
+data/poly_diag_cache*.npz
+# tables rewritten by figures/fig03_suspension_accuracy.py on every run
+figures/fig03_data/
+movies/runs/
+.vscode/
+*.bak*
