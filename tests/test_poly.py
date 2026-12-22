@@ -78,3 +78,109 @@ def test_pair_features_reduce_to_monodisperse_and_block_is_reciprocal():
     Rm = torch.as_tensor(Rotation.random(random_state=1).as_matrix())
     R6 = torch.block_diag(Rm, Rm)
     assert float((m(nb.pair_rows(pos @ Rm.T, a, i, j)) - R6 @ B @ R6.T).abs().max()) < 1e-10
+
+
+def _mixture(P=18, lam=3.0, seed=3):
+    rng = np.random.default_rng(seed)
+    a = sample_radii(P, lam, "cont", rng)
+    return torch.as_tensor(gen_box(a, 0.15, rng)), torch.as_tensor(a)
+
+
+def test_self_features_reduce_to_monodisperse_and_block_is_symmetric_and_equivariant():
+    from scipy.spatial.transform import Rotation
+    from src import nbody_moments as nbm
+    from src.poly import diag as dg
+    rng = np.random.default_rng(1)
+    P = 20
+    pos, a = torch.as_tensor(gen_box(np.ones(P), 0.15, rng)), torch.ones(P)
+    t = torch.arange(P)
+    X = dg.self_rows(pos, a, t)
+    rel = pos[None] - pos[:, None]
+    mask = ((rel.norm(dim=-1) <= 8) & ~torch.eye(P, dtype=torch.bool)).double()
+    Xm = nbm.self_moment_features(rel, mask)
+    for c in range(3):                                      # every channel is the equal-sphere row when a = 1
+        assert float((X[:, 1 + c * 104:1 + (c + 1) * 104] - Xm).abs().max()) < 1e-12
+    pos, a = _mixture()
+    t = torch.arange(len(a))
+    m = dg.PolySelf()
+    torch.nn.init.normal_(m.net[-1].weight, std=0.3)
+    B = m(dg.self_rows(pos, a, t))
+    assert float((B - B.transpose(1, 2)).abs().max()) < 1e-12
+    Rm = torch.as_tensor(Rotation.random(random_state=2).as_matrix())
+    R6 = torch.block_diag(Rm, Rm)
+    assert float((m(dg.self_rows(pos @ Rm.T, a, t)) - R6 @ B @ R6.T).abs().max()) < 1e-10
+    # a uniform scaling of the configuration leaves the dimensionless block unchanged
+    assert float((m(dg.self_rows(2.5 * pos, 2.5 * a, t)) - B).abs().max()) < 1e-10
+
+
+def test_sampled_columns_give_the_full_matrix_residuals():
+    from experiments.poly.nbody_poly import sampled_residual
+    from src.poly.models import TwoBodyPoly
+    pos, a = _mixture(P=16, lam=4.0, seed=5)
+    P = len(a)
+    tb = TwoBodyPoly(16, 2).double()
+    g = torch.Generator().manual_seed(0)
+    M = torch.randn(6 * P, 6 * P, generator=g, dtype=torch.float64)
+    M = M + M.T                                             # any reciprocal matrix
+    _, ni, nj, Kc = nb.two_body_matrix(pos, a, tb)
+    M4 = M.reshape(P, 6, P, 6)
+    full = M4[ni, :, nj, :] - Kc
+    src = np.array([2, 7, 11])
+    cols = (6 * src[:, None] + np.arange(6)).reshape(-1)
+    si, sj, R = sampled_residual(M[:, cols].numpy(), src, ni, nj, Kc, P)
+    key = {(int(i), int(j)): k for k, (i, j) in enumerate(zip(ni, nj))}
+    assert len(si) == sum(1 for i, j in key if i in src or j in src) > 0
+    idx = torch.tensor([key[(int(i), int(j))] for i, j in zip(si, sj)])
+    assert float((R - full[idx]).abs().max()) < 1e-12
+
+
+def test_operator_matrix_is_symmetric_and_apply_matches_it(tmp_path):
+    import json
+    from src.poly import diag as dg
+    from src.poly.models import TwoBodyPoly
+    from src.poly.operator import PolyMob
+    torch.manual_seed(0)
+    runs = {}
+    for name, m, meta in (("2b", TwoBodyPoly(16, 2), dict(hidden=16, depth=2)),
+                          ("nb", nb.PolyMoments(), dict(channels=["sat1", "sat3"], use_beta=True, two_body="2b")),
+                          ("diag", dg.PolySelf(), dict(channels=["sat1", "sat3"], hidden=[128, 64, 128, 64], two_body="2b"))):
+        if name != "2b":
+            torch.nn.init.normal_(m.net[-1].weight, std=0.05)
+        d = tmp_path / name
+        d.mkdir()
+        torch.save(m.state_dict(), d / "model.wt")
+        (d / "model.json").write_text(json.dumps(meta))
+        runs[name] = d
+    op = PolyMob(runs["2b"], pair=runs["nb"], diag=runs["diag"], device="cpu", work=200.0)     # several chunks
+    pos, a = _mixture(P=20, lam=4.0, seed=7)
+    Ms = {t: op.matrix(pos, a, t) for t in ("rpy", "2b", "pair", "all")}
+    for t, M in Ms.items():
+        assert float((M - M.T).abs().max()) < 1e-12, t
+    assert float((Ms["pair"] - Ms["2b"]).abs().max()) > 0 and float((Ms["all"] - Ms["pair"]).abs().max()) > 0
+    P = len(a)
+    off = ~torch.eye(P, dtype=torch.bool)
+    assert float((Ms["all"] - Ms["pair"]).reshape(P, 6, P, 6).permute(0, 2, 1, 3)[off].abs().max()) == 0     # diagonal blocks only
+    F = torch.randn(P, 6, dtype=torch.float64)
+    U = op.apply(pos, a, F, viscosity=2.0)
+    assert np.abs(U - (Ms["all"] @ F.reshape(-1)).reshape(P, 6).numpy() / 2.0).max() < 1e-12
+    # isolated spheres: Stokes (without the diagonal model, whose random weights here give a constant block)
+    far = torch.tensor([[0.0, 0, 0], [1e7, 0, 0]], dtype=torch.float64)
+    M = op.matrix(far, torch.tensor([1.0, 3.0], dtype=torch.float64), "pair")
+    assert abs(float(M[0, 0]) * 6 * PI - 1) < 1e-6 and abs(float(M[9, 9]) * 8 * PI * 27 - 1) < 1e-6
+    # a model trained on another two-body net is refused
+    (runs["nb"] / "model.json").write_text(json.dumps(dict(channels=["sat1", "sat3"], use_beta=True, two_body="other")))
+    with pytest.raises(AssertionError):
+        PolyMob(runs["2b"], pair=runs["nb"], device="cpu")
+
+
+def test_source_and_forcing_helpers():
+    from src.poly.dataset import column_forces, pick_sources, random_forcings
+    rng = np.random.default_rng(0)
+    a = sample_radii(40, 8.0, "bi", rng)
+    src = pick_sources(a, 5, rng)
+    assert len(np.unique(src)) == 5 and 2 <= int((a[src] == 8).sum()) <= 3
+    F = column_forces(40, src)
+    assert F.shape == (40, 6, 30) and F.sum() == 30 and F[src[1], 4, 10] == 1
+    Fr = random_forcings(a, rng)
+    assert np.allclose(np.linalg.norm(Fr[:, :3, 1], axis=1), 1) and np.allclose(np.linalg.norm(Fr[:, 3:, 1], axis=1), 1)
+    assert np.allclose(Fr[:, :3, 0], Fr[:, :3, 1] * np.sqrt(a)[:, None]) and np.allclose(Fr[:, 3:, 0], Fr[:, 3:, 1] * (a**1.5)[:, None])

@@ -1,0 +1,32 @@
+{
+ "channels": [
+  "sat1",
+  "sat3"
+ ],
+ "hidden": [
+  128,
+  64,
+  128,
+  64
+ ],
+ "cut": 8.0,
+ "lam_max": 99.0,
+ "two_body": "2b_L10_h32x2",
+ "cache": [
+  "/dev/shm/poly/diag_poly_small.npz",
+  "/dev/shm/poly/diag_mono6.npz",
+  "/dev/shm/poly/v2train_diag.npz"
+ ],
+ "n_train": 218456,
+ "epochs": 100,
+ "seed": 0,
+ "l1": 0.001970611745491624,
+ "l1_base": 0.0033589431550353765,
+ "resid_left_L1": 0.5412186980247498,
+ "resid_left_L1.5": 0.4935068190097809,
+ "resid_left_L2": 0.49312734603881836,
+ "resid_left_L3": 0.549903154373169,
+ "resid_left_L4": 0.5555388927459717,
+ "resid_left_L6": 0.511863648891449,
+ "resid_left_L8": 0.5423168540000916
+}

@@ -8,8 +8,10 @@
 
 cache: one row per unordered near pair (s = d/abar <= 8): features (nbody.pair_rows) and the dimensionless
        residual block B = (0.5 (M_ts + M_st^T) - M2b_ts) / block_scale(abar), with the two-body net as the operator
-       evaluates it.  Split by configuration (every 10th is validation).
-train: L1 over the 36 entries of B, AdamW + cosine, fp32 on the GPU.
+       evaluates it.  Split by configuration (every 10th is validation).  Column-sampled shards (dataset.py
+       plan train_big) give the pairs that contain a source sphere, from that sphere's columns (M_st = M_ts^T).
+       --mono-v2 data/multibody_v2 [--mono-stride k] reads the equal-sphere dataset as ratio-1 configurations.
+train: L1 over the 36 entries of B, AdamW + cosine, fp32 on the GPU; --cache takes several caches.
 eval:  dense operators RPY / two-body / two-body + n-body against the MFS matrix of held-out configurations.
        Error = || S (M_op - M) S ||_F / || S M S ||_F with S_i = [sqrt(6 pi a_i), sqrt(8 pi a_i^3)], i.e. the rms
        velocity error for random wrenches when every particle's velocity is measured in its own isolated-sphere
@@ -34,25 +36,65 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
 from src.poly import nbody as nb  # noqa: E402
-from src.poly.models import TwoBodyPoly  # noqa: E402
 
 RUNS = Path("experiments/runs_poly")
 
 
-def load_two_body(run: Path, dtype=torch.float64, device="cuda") -> TwoBodyPoly:
-    meta = json.loads((run / "model.json").read_text())
-    m = TwoBodyPoly(meta["hidden"], meta["depth"])
-    m.load_state_dict(torch.load(run / "model.wt"))
-    return m.to(device=device, dtype=dtype).eval()
+from src.poly.operator import load_pair_model, load_two_body  # noqa: E402,F401
 
 
-def iter_configs(data: Path):
+def iter_configs(data: Path, sampled: bool = False):
+    """(meta, pos, radii, M) per configuration of a dataset of full matrices; with sampled=True also the
+    column-sampled shards, as (meta, pos, radii, (src, Mc))."""
     for d in sorted(p for p in data.iterdir() if p.is_dir()):
         for f in sorted(d.glob("shard_*.npz")):
             z = np.load(f)
             meta = json.loads(str(z["meta"]))
+            if "M" not in z.files:
+                if sampled:
+                    for k in range(len(z["pos"])):
+                        yield meta, z["pos"][k], z["radii"][k], (z["src"][k], z["Mc"][k])
+                continue
             for k in range(len(z["pos"])):
                 yield meta, z["pos"][k], z["radii"][k], z["M"][k]
+
+
+def iter_mono_v2(root: Path, stride: int = 1):
+    """The equal-sphere dataset (src/create_dataset_multibody_v2.py) as ratio-1 configurations: every stride-th
+    one, counted over the sorted shards.  Reads each shard once (nbody_features.iter_multibody_v2_configs
+    re-reads the shard for every configuration)."""
+    import glob
+    c = 0
+    for f in sorted(glob.glob(f"{root}/**/shard_*.npz", recursive=True)):
+        d = np.load(f)
+        meta = json.loads(str(d["meta"]))
+        n = d["positions"].shape[0]
+        pick = [i for i in range(n) if (c + i) % stride == 0]
+        c += n
+        if not pick:
+            continue
+        pos, M = d["positions"], d["M"]
+        fam = "box" if meta["family"] in ("uniform", "lattice") else meta["family"]
+        for i in pick:
+            yield dict(lam=1.0, family=fam, dist="mono", P=int(meta["P"])), pos[i].astype(np.float64), \
+                np.ones(pos.shape[1]), M[i].astype(np.float64)
+
+
+def sampled_residual(Mc, src, ni, nj, Kc, P):
+    """Residual blocks of the near pairs (ni < nj) that contain a source, from the columns Mc (6P, 6S) of the
+    sources src: M_ij directly when j is a source, as M_ji^T when only i is, the mean when both are."""
+    dev = Kc.device
+    S = len(src)
+    Mc4 = torch.as_tensor(Mc, dtype=torch.float64, device=dev).reshape(P, 6, S, 6)
+    col = torch.full((P,), -1, dtype=torch.long, device=dev)
+    col[torch.as_tensor(src, dtype=torch.long, device=dev)] = torch.arange(S, device=dev)
+    ki, kj = col[ni], col[nj]
+    keep = (ki >= 0) | (kj >= 0)
+    ni, nj, ki, kj, Kc = ni[keep], nj[keep], ki[keep], kj[keep], Kc[keep]
+    A = Mc4[ni, :, kj.clamp_min(0), :]                          # M_ij (valid where kj >= 0)
+    Bt = Mc4[nj, :, ki.clamp_min(0), :].transpose(1, 2)         # M_ji^T (valid where ki >= 0)
+    wi, wj = (ki >= 0).double()[:, None, None], (kj >= 0).double()[:, None, None]
+    return ni, nj, (wj * A + wi * Bt) / (wi + wj) - Kc
 
 
 def cmd_cache(args):
@@ -60,22 +102,35 @@ def cmd_cache(args):
     tb = load_two_body(args.two_body)
     Xs, Ys, cfg, lam, fam = [], [], [], [], []
     t0 = time.time()
-    for c, (meta, pos, a, M) in enumerate(itertools.chain.from_iterable(iter_configs(d) for d in args.data)):
+    stream = itertools.chain.from_iterable(iter_configs(d, sampled=True) for d in args.data)
+    if args.mono_v2 is not None:
+        stream = itertools.chain(stream, iter_mono_v2(args.mono_v2, args.mono_stride))
+    Pn = []
+    for c, (meta, pos, a, M) in enumerate(stream):
         pos, a = torch.as_tensor(pos, dtype=torch.float64, device=dev), torch.as_tensor(a, dtype=torch.float64, device=dev)
         P = len(a)
-        Mt = torch.as_tensor(M, dtype=torch.float64, device=dev).reshape(P, 6, P, 6)
         with torch.no_grad():
             _, ni, nj, Kc = nb.two_body_matrix(pos, a, tb)
+            if isinstance(M, tuple):
+                ni, nj, R = sampled_residual(M[1], M[0], ni, nj, Kc, P)
+            else:
+                Mt = torch.as_tensor(M, dtype=torch.float64, device=dev).reshape(P, 6, P, 6)
+                R = 0.5 * (Mt[ni, :, nj, :] + Mt[nj, :, ni, :].transpose(1, 2)) - Kc
             if len(ni) == 0:
                 continue
-            X = nb.pair_rows(pos, a, ni, nj, centre_bands=args.centre_bands)
-            R = 0.5 * (Mt[ni, :, nj, :] + Mt[nj, :, ni, :].transpose(1, 2)) - Kc
+            step = max(16, int(2.0e5 / P))
+            X = torch.cat([nb.pair_rows(pos, a, ni[k:k + step], nj[k:k + step], centre_bands=args.centre_bands)
+                           for k in range(0, len(ni), step)])
             B = R / nb.block_scale(X[:, 5])
-        Xs.append(X.float().cpu()); Ys.append(B.reshape(-1, 36).float().cpu())
+        Xs.append(X.float().cpu().numpy()); Ys.append(B.reshape(-1, 36).float().cpu().numpy())
         cfg.append(np.full(len(ni), c)); lam.append(np.full(len(ni), meta["lam"])); fam.append(np.full(len(ni), meta["family"] == "box"))
-    X, Y = torch.cat(Xs).numpy(), torch.cat(Ys).numpy()
+        Pn.append(np.full(len(ni), P))
+        if c % 2000 == 1999:
+            print(f"[cache] {c + 1} configs, {sum(len(x) for x in Xs)} pairs ({time.time() - t0:.0f}s)", flush=True)
+    X, Y = np.concatenate(Xs), np.concatenate(Ys)
+    del Xs, Ys
     np.savez(args.out, X=X, Y=Y, cfg=np.concatenate(cfg), lam=np.concatenate(lam), box=np.concatenate(fam),
-             two_body=str(args.two_body))
+             P=np.concatenate(Pn), two_body=str(args.two_body))
     print(f"[cache] {c + 1} configs, {len(X)} pairs -> {args.out}  ({time.time() - t0:.0f}s)")
     lamv = np.concatenate(lam)
     for l in np.unique(lamv):
@@ -86,14 +141,26 @@ def cmd_cache(args):
 def cmd_train(args):
     dev = "cuda"
     torch.manual_seed(args.seed)
-    z = np.load(args.cache)
-    keep = z["lam"] <= args.lam_max + 1e-9
-    X, Y, cfg = z["X"][keep], z["Y"][keep], z["cfg"][keep]
-    val = (cfg % 10) == 0
-    Xtr, Ytr = torch.as_tensor(X[~val], device=dev), torch.as_tensor(Y[~val], device=dev)
-    Xva, Yva = torch.as_tensor(X[val], device=dev), torch.as_tensor(Y[val], device=dev)
-    lam_va = z["lam"][keep][val]
-    model = nb.PolyMoments(channels=args.channels, use_beta=not args.no_beta).to(dev)
+    Xtr, Ytr, Xva, Yva, lam_va, bases = [], [], [], [], [], set()
+    for f in args.cache:                                   # split by configuration, cache by cache
+        z = np.load(f)
+        keep = z["lam"] <= args.lam_max + 1e-9
+        if args.p_max is not None and "P" in z.files:      # caches without P are of the early plans, at most 32 spheres
+            keep &= z["P"] <= args.p_max
+        val = (z["cfg"] % 10) == 0
+        tr, va = torch.as_tensor(keep & ~val, device=dev), torch.as_tensor(keep & val, device=dev)
+        for key, a_tr, a_va in (("X", Xtr, Xva), ("Y", Ytr, Yva)):   # one array at a time, masked on the GPU:
+            t = torch.as_tensor(z[key]).to(dev)                      # host memory holds a single copy of a cache
+            a_tr.append(t[tr]); a_va.append(t[va])
+            del t
+        lam_va.append(z["lam"][keep & val])
+        bases.add(Path(str(z["two_body"])).name)
+        del z
+    assert len(bases) == 1, f"caches built on different two-body nets: {bases}"
+    Xtr, Ytr, Xva, Yva = (torch.cat(v) for v in (Xtr, Ytr, Xva, Yva))
+    torch.cuda.empty_cache()
+    lam_va = np.concatenate(lam_va)
+    model = nb.PolyMoments(channels=args.channels, use_beta=not args.no_beta, hidden=tuple(args.hidden)).to(dev)
     model.fit_normalisation(Xtr[torch.randperm(len(Xtr), device=dev)[:200000]])
     print(f"[train] {args.name}: {len(Xtr)} train / {len(Xva)} val pairs, n_in {model.n_in}, n_coef {model.n_coef}, "
           f"{sum(p.numel() for p in model.parameters())} parameters", flush=True)
@@ -128,16 +195,14 @@ def cmd_train(args):
     out = RUNS / f"nb_{args.name}"
     out.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), out / "model.wt")
-    (out / "model.json").write_text(json.dumps(dict(channels=list(args.channels), use_beta=not args.no_beta, lam_max=args.lam_max,
-                                                    cache=str(args.cache), epochs=args.epochs, **evaluate()), indent=1))
+    (out / "model.json").write_text(json.dumps(dict(
+        channels=list(args.channels), use_beta=not args.no_beta, hidden=list(args.hidden), lam_max=args.lam_max,
+        two_body=bases.pop(), cache=[str(f) for f in args.cache], n_train=len(Xtr), epochs=args.epochs,
+        seed=args.seed, **evaluate()), indent=1))
 
 
 def load_nbody(name: str):
-    run = RUNS / f"nb_{name}"
-    meta = json.loads((run / "model.json").read_text())
-    m = nb.PolyMoments(channels=meta["channels"], use_beta=meta["use_beta"])
-    m.load_state_dict(torch.load(run / "model.wt"))
-    return m.cuda().double().eval()
+    return load_pair_model(RUNS / f"nb_{name}")
 
 
 def metrics(Mop, M, a):
@@ -200,12 +265,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("cache")
-    c.add_argument("--data", type=Path, nargs="+", default=[Path("data/poly_v1")], help="one or more datasets")
+    c.add_argument("--data", type=Path, nargs="*", default=[Path("data/poly_v1")], help="datasets (none: only --mono-v2)")
     c.add_argument("--two-body", type=Path, required=True)
     c.add_argument("--out", type=Path, default=Path("data/poly_v1_cache.npz"))
     c.add_argument("--centre-bands", action="store_true")
+    c.add_argument("--mono-v2", type=Path, default=None, help="equal-sphere dataset root, read as ratio-1 configurations")
+    c.add_argument("--mono-stride", type=int, default=1, help="every k-th configuration of --mono-v2")
     t = sub.add_parser("train")
-    t.add_argument("--cache", type=Path, default=Path("data/poly_v1_cache.npz"))
+    t.add_argument("--cache", type=Path, nargs="+", default=[Path("data/poly_v1_cache.npz")])
+    t.add_argument("--hidden", type=int, nargs="+", default=[128, 64, 128, 64])
+    t.add_argument("--p-max", type=int, default=None, help="only the pairs of configurations of at most this many spheres")
     t.add_argument("--name", required=True)
     t.add_argument("--channels", nargs="+", default=["sat1", "sat3"])
     t.add_argument("--no-beta", action="store_true")
