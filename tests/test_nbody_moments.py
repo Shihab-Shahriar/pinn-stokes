@@ -11,8 +11,16 @@ import torch
 from src import nbody_moments as nbm
 from tests import nbody_moments_ref as ref
 
-torch.set_default_dtype(torch.float32)
 DT = torch.float64
+
+
+@pytest.fixture(autouse=True)
+def _default_dtype():
+    """float32 by default in this file's tests only: the default is global to the pytest session."""
+    old = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    yield
+    torch.set_default_dtype(old)
 
 
 # ----------------------------------------------------------------------------- helpers

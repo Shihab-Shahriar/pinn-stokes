@@ -15,8 +15,16 @@ from src.poly.dataset import gen_box, sample_radii  # noqa: E402
 from src.poly.exact_two_sphere_poly import pair_mobility  # noqa: E402
 from src.poly.models import rpy_cross  # noqa: E402
 
-torch.set_default_dtype(torch.float64)
 PI = np.pi
+
+
+@pytest.fixture(autouse=True)
+def _default_dtype():
+    """float64 by default in this file's tests only: the default is global to the pytest session."""
+    old = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(old)
 
 
 def test_exact_reduces_to_equal_spheres():
