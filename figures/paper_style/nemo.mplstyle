@@ -1,0 +1,75 @@
+# Shared Matplotlib style for the NeMO manuscript figures.
+# Sizes are chosen for the printed size: compact 3.54 in, full text width 6.48 in
+# (466.25 pt, elsarticle 3p), so figures are inserted unscaled.
+
+# Typography: Computer Modern for text and mathematics, without a LaTeX install.
+font.family:              serif
+font.serif:               cmr10
+mathtext.fontset:         cm
+axes.formatter.use_mathtext: True
+axes.unicode_minus:       False
+font.size:                8.5
+axes.labelsize:           8.5
+xtick.labelsize:          7.5
+ytick.labelsize:          7.5
+legend.fontsize:          7.5
+legend.title_fontsize:    7.5
+axes.titlesize:           8.5
+
+# Axes and ticks: four spines, inward major and minor ticks, no grid.
+axes.linewidth:           0.55
+axes.edgecolor:           333333
+xtick.color:              333333
+ytick.color:              333333
+xtick.labelcolor:         black
+ytick.labelcolor:         black
+axes.grid:                False
+axes.labelpad:            2.0
+axes.spines.top:          True
+axes.spines.right:        True
+xtick.direction:          in
+ytick.direction:          in
+xtick.top:                True
+ytick.right:              True
+xtick.minor.visible:      True
+ytick.minor.visible:      True
+xtick.major.size:         3.0
+ytick.major.size:         3.0
+xtick.minor.size:         1.5
+ytick.minor.size:         1.5
+xtick.major.width:        0.55
+ytick.major.width:        0.55
+xtick.minor.width:        0.4
+ytick.minor.width:        0.4
+xtick.major.pad:          2.5
+ytick.major.pad:          2.5
+
+# Lines and markers.
+lines.linewidth:          1.05
+lines.markersize:         3.2
+lines.markeredgewidth:    0.55
+patch.linewidth:          0.5
+errorbar.capsize:         1.5
+
+# Legends: no frame, compact.
+legend.frameon:           False
+legend.borderpad:         0.2
+legend.borderaxespad:     0.3
+legend.handlelength:      2.0
+legend.handletextpad:     0.45
+legend.labelspacing:      0.25
+legend.columnspacing:     1.0
+
+# Layout and output. Text stays text (Type 42 fonts) in both EPS and PDF.
+figure.dpi:               150
+figure.constrained_layout.use:    True
+figure.constrained_layout.h_pad:  0.02
+figure.constrained_layout.w_pad:  0.02
+figure.constrained_layout.hspace: 0.0
+figure.constrained_layout.wspace: 0.0
+savefig.dpi:              600
+savefig.pad_inches:       0.01
+ps.fonttype:              42
+ps.papersize:             letter
+pdf.fonttype:             42
+image.interpolation:      nearest
