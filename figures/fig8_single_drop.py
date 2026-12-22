@@ -62,6 +62,15 @@ UD_TAIL_THRESHOLD, UD_MAX_TIME = 0.01, 25.0
 WARMUP_STEPS = 3
 STORY_TIMES = np.array([400, 420, 440, 460, 480], dtype=float)
 OLD_NOTEBOOK = ROOT / "experiments" / "single_drop_sedimentation_executed.ipynb"
+# Near-field model sets (two-body, many-body pair, many-body diagonal), all at switch = cutoff = 8.
+# "pc8" is the set this script was written for (2026-09); "t32" is the current NeMO stack (CLAUDE.md).
+STACKS = {
+    "pc8": ("data/models/combined_2body.wt", "experiments/nbody_moments_v2_kinf_rc8_pc8.wt",
+            "experiments/nbody_diag_v2_pc8.wt"),
+    "t32": ("data/models/two_body_mlp32_exact.wt",
+            "experiments/nbody_moments_v3_nb8lin_tr2_kinf_rc8_pc8c_t32.wt",
+            "experiments/nbody_diag_v2_pc8c_t32.wt"),
+}
 
 
 @contextlib.contextmanager
@@ -98,11 +107,11 @@ def simulate(args) -> dict:
 
     particles = generate_single_drop(R_DROP, TARGET_PHI, PERTURBATION_FRAC)
     N = len(particles)
+    two_nn, moments_nn, diag_nn = STACKS[args.stack]
+    print(f"Near field: stack {args.stack} ({two_nn}, {moments_nn}, {diag_nn})", flush=True)
     mob_near = Mob_Nbody_Moments_Torch(
         shape="sphere", self_nn_path="data/models/self_interaction_model.pt",
-        two_nn_path="data/models/combined_2body.wt",
-        moments_nn_path="experiments/nbody_moments_v2_kinf_rc8_pc8.wt",
-        diag_nn_path="experiments/nbody_diag_v2_pc8.wt",
+        two_nn_path=two_nn, moments_nn_path=moments_nn, diag_nn_path=diag_nn,
         near_field_2b="nn", far_field_2b=None, switch_dist=NEAR_FIELD_CUTOFF)
     warp_solver = WidebvhFMM(near_field_operator=mob_near, near_field_cutoff=NEAR_FIELD_CUTOFF,
                              device="cuda", fp32_level=args.fp32_level)
@@ -158,13 +167,17 @@ def simulate(args) -> dict:
     del warm_pos
     torch.cuda.empty_cache()
 
+    resume = dict(np.load(args.resume)) if args.resume else None
+    if resume is not None:
+        assert int(resume["N"]) == N, "--resume: the saved run has a different particle count"
+
     # -------- pre-run U_d validation (paper protocol: mean settling speed, tail < 1 %) --------
     pos, t, dt = initial_positions.clone(), 0.0, DT_INITIAL
     init_center = initial_positions.mean(dim=0, keepdim=True)
     drop_radius_ref = max(R_DROP, torch.quantile(
         torch.linalg.norm(initial_positions - init_center, dim=1), 0.995).item())
     ud_w, ud_wsum, tail_cross_time, n_ud = 0.0, 0.0, None, 0
-    while t < UD_MAX_TIME - 1e-12:
+    while resume is None and t < UD_MAX_TIME - 1e-12:
         center = pos.mean(dim=0, keepdim=True)
         tail = (torch.linalg.norm(pos - center, dim=1) > drop_radius_ref)
         vel = compute_velocity(pos)[:, :3]
@@ -182,6 +195,8 @@ def simulate(args) -> dict:
             break
     ud_mean = ud_wsum / max(ud_w, 1e-12)
     ud_hr = 1.0 + (6.0 / 5.0) * N / R_DROP  # Eq. (8), epsilon = a/R_drop
+    if resume is not None:
+        ud_mean, tail_cross_time = float(resume["ud_mean"]), float(resume["ud_tail_cross_time"])
     print(f"[Ud] mean (tail<1%) = {ud_mean:.4f} | Eq.(8) HR = {ud_hr:.4f} | "
           f"tail crossed 1% at t={tail_cross_time}", flush=True)
 
@@ -197,8 +212,18 @@ def simulate(args) -> dict:
         snap_t.append(t_now); snap_pos.append(pos_now.cpu().numpy().copy()); snap_vel.append(vmag)
         print(f"  Snapshot at t={t_now:.3f}: mean |v|={vmag.mean():.4f}, max |v|={vmag.max():.4f}", flush=True)
 
-    take_snapshot(0.0, positions)
-    next_snap = SNAPSHOT_INTERVAL
+    if resume is None:
+        take_snapshot(0.0, positions)
+        next_snap = SNAPSHOT_INTERVAL
+    else:
+        # Continue a saved run from its last snapshot: the state is the float32 positions stored there,
+        # so the earlier snapshots are kept as they are and only later ones are added.
+        snap_t, snap_pos, snap_vel = list(resume["times"]), list(resume["positions"]), list(resume["vel_mags"])
+        positions = torch.from_numpy(resume["positions"][-1]).to(device)
+        current_time = float(resume["times"][-1])
+        accepted, rejected = int(resume["accepted"]), int(resume["rejected"])
+        next_snap = (round(current_time / SNAPSHOT_INTERVAL) + 1) * SNAPSHOT_INTERVAL
+        print(f"Resuming {args.resume} at t={current_time:.3f} ({len(snap_t)} snapshots, {accepted} steps)", flush=True)
     sim_start = time.perf_counter()
     with torch.no_grad():
         while current_time < args.t_final - 1e-12:
@@ -217,7 +242,7 @@ def simulate(args) -> dict:
                 if accepted % 200 == 0:
                     el = time.perf_counter() - sim_start
                     print(f"accepted {accepted:6d} (+{rejected} rej) t={current_time:8.3f} dt={local_dt:.5f} "
-                          f"err={err_norm:.2e} [{el:.0f} s, {el / current_time:.1f} s/unit-t]", flush=True)
+                          f"err={err_norm:.2e} [{el:.0f} s]", flush=True)
             else:
                 rejected += 1; dt = dt_next
                 if dt <= DT_MIN + 1e-12:
@@ -385,6 +410,13 @@ def main():
     ap.add_argument("--fp32-level", type=int, default=None,
                     help="widebvh far-field fp32 level (default: NEMO_FAR_FP32_LEVEL, else 3)")
     ap.add_argument("--out", type=Path, default=Path("figures/fig8_single_drop"))
+    ap.add_argument("--stack", choices=sorted(STACKS), default="pc8",
+                    help="near-field model set: pc8 (the 2026-09 run) or t32 (the current NeMO stack); "
+                         "give --out with t32 so the pc8 data are not overwritten")
+    ap.add_argument("--no-plot", action="store_true", help="simulate and save the data only, no storyboard")
+    ap.add_argument("--resume", type=Path, default=None,
+                    help="continue the run saved in this NPZ from its last snapshot up to --t-final "
+                         "(same --stack as that run); the result holds the old snapshots plus the new ones")
     ap.add_argument("--plot-only", action="store_true")
     ap.add_argument("--compare", action="store_true", help="consistency metrics vs the published run")
     args = ap.parse_args()
@@ -398,7 +430,8 @@ def main():
     if args.compare:
         compare(d)
         return
-    plot_storyboard(d, args.out)
+    if not args.no_plot:
+        plot_storyboard(d, args.out)
 
 
 if __name__ == "__main__":
